@@ -1,0 +1,19 @@
+{
+  "driver": "safari",
+  "daily_cap": 150,
+  "wave_limit": 35,
+  "default_greeting": "Boss，您好",
+  "skip_micro_company": true,
+  "excluded_cities": [],
+  "pacing": {
+    "outreach_min_seconds": 8.0,
+    "outreach_max_seconds": 14.0,
+    "breather_every": 10,
+    "breather_min_seconds": 18.0,
+    "breather_max_seconds": 25.0,
+    "scan_city_pause_seconds": 2.5,
+    "max_consecutive_errors": 2
+  },
+  "readonly_ledgers": [],
+  "readonly_jsonl_dirs": []
+}

@@ -1,0 +1,37 @@
+---
+name: jobpilot
+description: Operate the JobPilot local job-search runtime and silent BOSS Zhipin browser driver for scanning JDs, polling unread recruiter replies, drafting fact-grounded tailored outreach, and executing paced two-step outreach with strict human-in-the-loop safety gates.
+---
+
+# JobPilot Agent Skill
+
+Use this skill when the user wants AI assistance for job searching on BOSS Zhipin via the local `jobpilot` CLI.
+
+## Prerequisites Check
+
+1. Confirm `jobpilot` is installed (`jobpilot --help`). If not, run `pip install -e .` inside the JobPilot repo.
+2. Confirm `local/candidate_profile.md` and `local/agent_protocol.md` exist. If not, run `jobpilot init` and ask the user to populate their real experience and target criteria.
+3. Run `jobpilot status` to verify the browser driver (`safari` on macOS or `chrome` CDP) reports `signed_in`. If `disconnected`, `signed_out`, or `verification`, stop and ask the user to handle it manually in the browser.
+
+## Core Commands
+
+| Task | Command |
+| --- | --- |
+| Check browser & daily stats | `jobpilot status` |
+| Poll unread HR messages (no LLM) | `jobpilot poll` |
+| Claim next draft task with chat context | `jobpilot next-draft-task --fetch-chat` |
+| Submit reply draft | `jobpilot submit-draft --task-id <id> --text "<reply>" [--approval-gate <gate>]` |
+| Scan jobs by plan or city/keywords | `jobpilot scan --cities <c1,c2> --keywords <k1,k2> --limit 15` |
+| List uncontacted jobs in SQLite | `jobpilot jobs --only-new --limit 30` |
+| Inspect full JD & company size | `jobpilot job-detail --url <boss_job_url>` |
+| Dry-run & execute paced outreach wave | `jobpilot wave-outreach --file <wave.json> [--dry-run]` |
+| Drain priority queue | `jobpilot drain --max-tasks 10` |
+| Approve / reject gated task | `jobpilot approve --task-id <id>` / `jobpilot reject --task-id <id>` |
+
+## Safety & Quality Rules
+
+1. **Fact-grounded only**: Every outreach intro and reply must strictly match `local/candidate_profile.md`. Never invent projects, metrics, or credentials.
+2. **Two-step outreach verification**: Do not rely on bare default greetings. `wave-outreach` / `outreach` triggers `立即沟通` and then sends a 1–3 sentence tailored intro in the same conversation, verifying both bubbles.
+3. **Human-like pacing**: Keep default jitter (`8–14s` per outreach, `18–25s` breather every 10, `30–35` per wave). Never remove pacing or hammer endpoints.
+4. **Never bypass anti-bot/login**: Halt immediately on `verification`, `signed_out`, or `platform_limit` and hand back to the user.
+5. **Respect approval gates**: Always pause for user confirmation on salary quotes, interview scheduling, travel/onsite commitments, online resume edits, and negative platform feedback.

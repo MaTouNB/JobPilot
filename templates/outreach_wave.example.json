@@ -1,0 +1,16 @@
+{
+  "candidates": [
+    {
+      "job_id": 1,
+      "intro": "您好，看到贵司在招 AI 应用与 Agent 开发工程师，岗位强调工作流编排与工程落地。我独立做过基于 Python/FastAPI 的 Agent 调度框架与多工具自动化项目，想了解下这个岗位目前主要偏内部提效工具还是面向客户的业务产品？"
+    },
+    {
+      "url": "https://www.zhipin.com/job_detail/example_job_id_002.html",
+      "company": "示例科技有限公司",
+      "role": "AI应用开发工程师",
+      "city": "杭州",
+      "recruiter": "张女士",
+      "intro": "您好，看到贵司在招负责大模型 API 集成与前后端交付的工程师。我熟悉 Python/TypeScript 全栈开发，并有 RAG 与自动化流水线上线经验，期待进一步了解岗位方向！"
+    }
+  ]
+}
