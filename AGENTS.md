@@ -44,14 +44,22 @@ Execute tasks strictly in priority order: `verify_unknown > reply > approved_act
    # or ad-hoc:
    jobpilot scan --cities 杭州,深圳 --keywords AI应用开发,Agent --limit 15
    ```
-4. **Filter & draft tailored two-step outreach**:
+4. **Filter & draft tailored direct-to-point outreach**:
    - Inspect new jobs with `jobpilot jobs --only-new --limit 40` (and `jobpilot job-detail --url ...` when company scale/details are missing).
-   - Write a wave JSON file (see `templates/outreach_wave.example.json`) where every `intro` maps 1 JD duty + 1 real candidate experience + 1 natural follow-up question.
+   - Write a wave JSON file (see `templates/outreach_wave.example.json`) where every `intro` is **1–2 crisp, natural, human-sounding sentences** hitting the JD core match in the first 15 characters (no hollow "您好，在吗", no robotic 3-part parallel questions, no parenthetical recaps, no excessive `!` or `——`).
    - Always preview first with `--dry-run`, then run paced outreach:
      ```bash
      jobpilot wave-outreach --file local/wave_1.json --dry-run
      jobpilot wave-outreach --file local/wave_1.json --wave-limit 30
      ```
+
+## Communication & Anti-Pitfall Best Practices
+
+- **Sound like a real person typing on mobile**: Keep replies to 1–3 short sentences; ask at most 1–2 focused questions per turn; avoid robotic templates or over-explaining privacy policies.
+- **Never type raw phone numbers or WeChat IDs in chat text** (triggers platform warnings); use native exchange buttons only after explicit user approval.
+- **Never misuse platform "Block Company"**: It can collaterally block affiliated entities; rely on local deduplication (`store.py`) and skipping instead.
+- **Group by track & pace smartly**: Batch similar tracks together; optionally scan at night and send outreach during weekday active hours; reserve 10–15 daily quota for priority follow-ups.
+- **Single next-day follow-up max**: For high-intent read-no-reply threads, send at most 1 brief follow-up from a new angle the next day (never spam).
 
 ## Hard Boundaries (Human-in-the-Loop)
 

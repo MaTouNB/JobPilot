@@ -31,7 +31,8 @@ Use this skill when the user wants AI assistance for job searching on BOSS Zhipi
 ## Safety & Quality Rules
 
 1. **Fact-grounded only**: Every outreach intro and reply must strictly match `local/candidate_profile.md`. Never invent projects, metrics, or credentials.
-2. **Two-step outreach verification**: Do not rely on bare default greetings. `wave-outreach` / `outreach` triggers `立即沟通` and then sends a 1–3 sentence tailored intro in the same conversation, verifying both bubbles.
-3. **Human-like pacing**: Keep default jitter (`8–14s` per outreach, `18–25s` breather every 10, `30–35` per wave). Never remove pacing or hammer endpoints.
-4. **Never bypass anti-bot/login**: Halt immediately on `verification`, `signed_out`, or `platform_limit` and hand back to the user.
-5. **Respect approval gates**: Always pause for user confirmation on salary quotes, interview scheduling, travel/onsite commitments, online resume edits, and negative platform feedback.
+2. **Direct-to-point, human-sounding outreach**: Prefer disabling BOSS auto-greeting so the first message immediately lands a 1–2 sentence, de-AI-ified tailored opener (hitting JD match in the first 15 chars, zero robotic templates or parenthetical recaps). Still supports legacy two-step mode if `default_greeting` is set.
+3. **No raw contact info in chat text**: Never type phone numbers or WeChat IDs in chat messages; use native platform exchange controls only with approval.
+4. **Human-like pacing**: Keep default jitter (`8–14s` per outreach, `18–25s` breather every 10, `30–35` per wave). Never remove pacing or hammer endpoints.
+5. **Never bypass anti-bot/login**: Halt immediately on `verification`, `signed_out`, or `platform_limit` and hand back to the user.
+6. **Respect approval gates**: Always pause for user confirmation on salary quotes, interview scheduling, travel/onsite commitments, online resume edits, and negative platform feedback.
