@@ -376,9 +376,10 @@ async function sendTextInConversation(chatPage, text) {
 }
 
 async function outreach(context, task) {
-  const defaultGreeting = task.default_greeting || 'Boss，您好';
+  const defaultGreeting = (task.default_greeting || '').trim();
+  const requireGreeting = Boolean(task.require_greeting && defaultGreeting);
   const intro = (task.intro || '').trim();
-  if (!intro) throw new Error('两步首联缺少针对 JD 的自我介绍正文');
+  if (!intro) throw new Error('首联缺少针对 JD 的切入消息正文');
 
   const key = jobKey(task.url);
   const jobPage = await getOrOpenTab(context, 'job');
@@ -502,41 +503,48 @@ async function outreach(context, task) {
   await verifyConversationHeader(chatPage, {company: task.company, role: task.role});
 
   const myMessages = chatPage.locator('.chat-conversation .item-myself, .chat-conversation .message-item.me');
-  const greetingLocator = myMessages.filter({hasText: defaultGreeting});
-  const greetingOk = await greetingLocator.first().waitFor({timeout: 6000}).then(() => true, () => false);
-  if (!greetingOk) {
-    const snapshot = await extractMessages(chatPage, 5);
-    return {
-      status: 'unknown',
-      stage: 'greeting_unverified',
-      error: '已点击「立即沟通」，但未在原会话核验到默认招呼语',
-      messages: snapshot,
-    };
+  let greetingEvidence = '';
+  if (defaultGreeting) {
+    const greetingLocator = myMessages.filter({hasText: defaultGreeting});
+    const greetingOk = await greetingLocator.first().waitFor({timeout: 5000}).then(() => true, () => false);
+    if (greetingOk) {
+      greetingEvidence = (await greetingLocator.first().innerText().catch(() => defaultGreeting)).trim();
+    } else if (requireGreeting) {
+      const snapshot = await extractMessages(chatPage, 5);
+      return {
+        status: 'unknown',
+        stage: 'greeting_unverified',
+        error: '已点击「立即沟通」，但未在原会话核验到默认招呼语',
+        messages: snapshot,
+      };
+    }
   }
-  const greetingEvidence = (await greetingLocator.first().innerText().catch(() => defaultGreeting)).trim();
 
-  // Step 2: send tailored self-intro in the same lock cycle and conversation
+  // Step 2: send tailored intro in the same lock cycle and conversation
   try {
-    const introMatches = myMessages.filter({hasText: intro});
+    const introMatches = myMessages.filter({hasText: intro.slice(0, 16)});
     const beforeCount = await introMatches.count();
     if (beforeCount === 0) {
       await sendTextInConversation(chatPage, intro);
       await introMatches.nth(0).waitFor({timeout: 8000});
     }
     const introEvidence = (await introMatches.first().innerText()).trim();
+    const evidence = greetingEvidence
+      ? `两步首联已核验：1) 默认招呼「${greetingEvidence}」；2) 自我介绍「${introEvidence}」`
+      : `直发首联已核验：「${introEvidence}」`;
     return {
       status: 'confirmed',
       stage: 'completed',
       greeting_evidence: greetingEvidence,
       intro_evidence: introEvidence,
-      evidence: `两步首联已核验：1) 默认招呼「${greetingEvidence}」；2) 自我介绍「${introEvidence}」`,
+      evidence,
     };
   } catch (err) {
     return {
       status: 'unknown',
       stage: 'pending_intro',
       greeting_evidence: greetingEvidence,
-      error: `默认招呼语已核验（「${greetingEvidence}」），但自我介绍未核验（${err.message}），已记为待补介绍`,
+      error: `已进入会话，但首联消息未核验（${err.message}），已记为待补介绍`,
     };
   }
 }

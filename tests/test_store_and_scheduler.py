@@ -201,6 +201,44 @@ class StoreAndSchedulerTest(unittest.TestCase):
         claimed = store.claim_next_executable_task(self.db)
         self.assertEqual(claimed["id"], gated["id"])
 
+    def test_direct_outreach_recovery_without_default_greeting(self):
+        with self.db:
+            jdb.import_records(self.db, [self.record], save=True)
+            store.enqueue_task(
+                self.db,
+                kind="outreach",
+                job_id=1,
+                payload={
+                    "url": self.record["url"],
+                    "company": self.record["company"],
+                    "role": self.record["role"],
+                    "recruiter": self.record["recruiter"],
+                    "city": self.record["city"],
+                    "default_greeting": "",
+                },
+                draft_text="看贵司招 Python Agent 开发，这块我平时落地挺熟，方便先线上聊下？",
+            )
+
+        def direct_flaky_runner(payload):
+            if payload["kind"] == "outreach":
+                return {"status": "unknown", "stage": "pending_intro", "error": "直发首联待核验"}
+            if payload["kind"] == "read_chat":
+                return {"header": "示例星云科技 AI应用开发工程师", "messages": []}
+            if payload["kind"] == "text":
+                return {"evidence": "原会话气泡核验：" + payload["message"]}
+            raise AssertionError(payload)
+
+        empty_dedup = store.build_dedup_index(None)
+        scheduler.drain(
+            self.db, max_tasks=5, runner=direct_flaky_runner, output_root=self.root / "out", dedup_index=empty_dedup, lock_file=self.lock_file
+        )
+        second = scheduler.drain(
+            self.db, max_tasks=5, runner=direct_flaky_runner, output_root=self.root / "out", dedup_index=empty_dedup, lock_file=self.lock_file
+        )
+        self.assertEqual(second["executed"][0]["kind"], "verify_unknown")
+        self.assertEqual(second["executed"][0]["status"], "confirmed")
+        self.assertEqual(store.daily_stats(self.db)["confirmed_outreach"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

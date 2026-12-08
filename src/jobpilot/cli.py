@@ -108,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--role", default="")
     p_rc.add_argument("--limit", type=int, default=12)
 
-    p_out = sub.add_parser("enqueue-outreach", help="将岗位加入两步首联队列（无需逐条审批）")
+    p_out = sub.add_parser("enqueue-outreach", help="将岗位加入直发首联队列（无需逐条审批）")
     p_out.add_argument("--job-id", type=int, default=None)
     p_out.add_argument("--url", default="")
     p_out.add_argument("--company", default="")
@@ -285,6 +285,7 @@ def main(argv: list[str] | None = None) -> None:
                     wave_limit=args.wave_limit or settings.wave_limit,
                     daily_cap=args.daily_cap or settings.daily_cap,
                     default_greeting=settings.default_greeting,
+                    require_greeting=settings.require_greeting,
                     skip_micro_company=(False if args.allow_micro else settings.skip_micro_company),
                     excluded_cities=settings.excluded_cities,
                     pacing=settings.pacing,
@@ -342,7 +343,8 @@ def main(argv: list[str] | None = None) -> None:
                 "role": args.role,
                 "city": args.city,
                 "recruiter": args.recruiter,
-                "default_greeting": args.default_greeting or settings.default_greeting,
+                "default_greeting": args.default_greeting if args.default_greeting is not None else settings.default_greeting,
+                "require_greeting": settings.require_greeting,
             }
             with db:
                 task = store.enqueue_task(

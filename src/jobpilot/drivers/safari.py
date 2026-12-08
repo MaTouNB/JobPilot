@@ -117,6 +117,24 @@ end run
     return int(_osa(script, url))
 
 
+def prune_extra_chat_tabs():
+    """Keep at most one /web/geek/chat tab per window and restore a job tab if all became chat."""
+    tabs = _boss_tabs()
+    chat_tabs = [t for t in tabs if t["url"].startswith(ORIGIN + "/web/geek/chat")]
+    if len(chat_tabs) <= 1:
+        return 0
+    # Keep the first chat tab; close duplicates from highest tab index down
+    to_close = sorted(chat_tabs[1:], key=lambda t: (t["window"], t["tab"]), reverse=True)
+    closed = 0
+    for t in to_close:
+        try:
+            _osa(f'tell application "Safari" to close tab {t["tab"]} of window {t["window"]}')
+            closed += 1
+        except Exception:
+            pass
+    return closed
+
+
 def _boss_tabs():
     return [t for t in list_tabs() if t["url"].startswith(ORIGIN + "/")]
 
@@ -597,10 +615,12 @@ def do_search(task):
                       const role = (a?.textContent || '').trim();
                       const company = (el.querySelector('.boss-name')?.textContent || '').trim();
                       const loc = (el.querySelector('.company-location')?.textContent || '').trim();
+                      const salary = (el.querySelector('.job-salary')?.textContent || '').trim();
+                      const ctags = [...el.querySelectorAll('.company-tag-list li')].map(e => (e.textContent || '').trim()).filter(Boolean);
                       el.scrollIntoView({{block: 'center'}});
                       const safe = el.querySelector('.tag-list') || el.querySelector('.job-salary') || el.querySelector('.job-info');
                       if (safe) safe.click();
-                      return JSON.stringify({{url, role, company, loc}});
+                      return JSON.stringify({{url, role, company, loc, salary, ctags}});
                     }})()''',
                 )
                 if not isinstance(meta, dict) or not meta.get("url"):
@@ -636,6 +656,8 @@ def do_search(task):
                 city_val = tags[0] if len(tags) > 0 else (meta.get("loc") or city)
                 exp_val = tags[1] if len(tags) > 1 else ""
                 edu_val = tags[2] if len(tags) > 2 else next((t for t in tags if re.search(r"大专|本科|硕士|博士|学历|高中|中专", t)), "")
+                ctags = meta.get("ctags") or []
+                scale_val = next((t for t in ctags if re.search(r"\d+-\d+人|\d+人以上|<20人|20人以下", t)), "")
                 records.append(
                     {
                         "platform": "BOSS",
@@ -644,6 +666,8 @@ def do_search(task):
                         "role": detail["role"] or meta["role"],
                         "company": meta["company"],
                         "city": city_val,
+                        "salary_display": meta.get("salary") or "",
+                        "company_scale": scale_val,
                         "experience_requirement": exp_val,
                         "education_requirement": edu_val,
                         "recruiter": detail.get("recruiter") or "",
@@ -658,10 +682,11 @@ def do_search(task):
 
 
 def do_outreach(task):
-    default_greeting = task.get("default_greeting") or "Boss，您好"
+    default_greeting = (task.get("default_greeting") or "").strip()
+    require_greeting = bool(task.get("require_greeting") and default_greeting)
     intro = (task.get("intro") or "").strip()
     if not intro:
-        raise ValueError("两步首联缺少针对 JD 的自我介绍正文")
+        raise ValueError("首联缺少针对 JD 的切入消息正文")
     url = task["url"]
     key = _job_key(url)
     if not key:
@@ -778,51 +803,82 @@ def do_outreach(task):
     if limit_msg:
         return {"status": "unknown", "stage": "platform_limit", "error": f"平台提示限制：{limit_msg}"}
 
-    # Step 2: Verify default greeting & send tailored self-intro in background chat tab
-    chat_win, chat_tab = _get_or_open_tab("chat")
-    _check_signed_in(chat_win, chat_tab)
+    # Step 2: Locate opened chat (either current tab navigated to /web/geek/chat or background chat tab) & send direct intro
     company_key = task.get("company") or actual_company
+    chat_win, chat_tab = None, None
     try:
-        hdr = _open_chat_in_safari(chat_win, chat_tab, company_key, task.get("recruiter") or "", reload_if_missing=True)
-    except ValueError as err:
-        return {"status": "unknown", "stage": "greeting_unverified", "error": str(err)}
+        direct_chat = run_js(
+            job_win,
+            job_tab,
+            f'''(() => {{
+              const company = {json.dumps(company_key or "")};
+              const ed = document.querySelector('#chat-input, .chat-conversation .chat-input');
+              const hdr = (document.querySelector('.chat-conversation .base-info, .chat-conversation .header, .chat-conversation .title')?.innerText || '').replace(/\\s+/g, ' ').trim();
+              const inChat = location.href.includes('/web/geek/chat') || Boolean(ed && ed.getClientRects().length > 0);
+              return JSON.stringify({{inChat, hdr, matched: Boolean(inChat && ed && (!company || hdr.includes(company)))}});
+            }})()''',
+        ) or {}
+        if direct_chat.get("matched"):
+            chat_win, chat_tab = job_win, job_tab
+            hdr = direct_chat.get("hdr") or ""
+        else:
+            chat_win, chat_tab = _get_or_open_tab("chat")
+            _check_signed_in(chat_win, chat_tab)
+            try:
+                hdr = _open_chat_in_safari(chat_win, chat_tab, company_key, task.get("recruiter") or "", reload_if_missing=True)
+            except ValueError as err:
+                return {"status": "unknown", "stage": "pending_intro", "error": str(err)}
 
-    my_msgs = run_js(
-        chat_win,
-        chat_tab,
-        '''(() => JSON.stringify([...document.querySelectorAll('.chat-conversation .item-myself')].map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim())))()''',
-    ) or []
-    greeting_hit = next((t for t in my_msgs if default_greeting in t), "")
-    intro_hit = next((t for t in my_msgs if intro[:16] in t), "")
-    if intro_hit:
-        return {
-            "status": "confirmed",
-            "stage": "completed",
-            "evidence": f"两步首联已核验：1) 默认招呼「{greeting_hit or default_greeting}」；2) 自我介绍「{intro_hit[:100]}」",
-        }
-    if not greeting_hit:
-        return {
-            "status": "unknown",
-            "stage": "greeting_unverified",
-            "error": f"已点击立即沟通，但未在原会话核验到默认招呼「{default_greeting}」（会话头：{hdr[:60]}）",
-        }
+        my_msgs = run_js(
+            chat_win,
+            chat_tab,
+            '''(() => JSON.stringify([...document.querySelectorAll('.chat-conversation .item-myself')].map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim())))()''',
+        ) or []
+        greeting_hit = next((t for t in my_msgs if default_greeting and default_greeting in t), "")
+        intro_hit = next((t for t in my_msgs if intro[:16] in t), "")
+        if intro_hit:
+            return {
+                "status": "confirmed",
+                "stage": "completed",
+                "evidence": f"直发首联已核验：「{intro_hit[:100]}」",
+            }
+        if require_greeting and not greeting_hit:
+            return {
+                "status": "unknown",
+                "stage": "greeting_unverified",
+                "error": f"已点击立即沟通，但未在原会话核验到默认招呼「{default_greeting}」（会话头：{hdr[:60]}）",
+            }
 
-    try:
-        intro_ev = _send_text_in_open_chat(chat_win, chat_tab, intro, company_key)
-        return {
-            "status": "confirmed",
-            "stage": "completed",
-            "greeting_evidence": greeting_hit,
-            "intro_evidence": intro_ev,
-            "evidence": f"两步首联核验通过：1) 默认招呼「{greeting_hit}」；2) {intro_ev}",
-        }
-    except ValueError as err:
-        return {
-            "status": "unknown",
-            "stage": "pending_intro",
-            "greeting_evidence": greeting_hit,
-            "error": f"默认招呼语已核验（「{greeting_hit}」），但自我介绍未核验（{err}），已记为待补介绍",
-        }
+        try:
+            intro_ev = _send_text_in_open_chat(chat_win, chat_tab, intro, company_key)
+            ev = (
+                f"两步首联核验通过：1) 默认招呼「{greeting_hit}」；2) {intro_ev}"
+                if greeting_hit
+                else f"直发首联核验通过：{intro_ev}"
+            )
+            return {
+                "status": "confirmed",
+                "stage": "completed",
+                "greeting_evidence": greeting_hit,
+                "intro_evidence": intro_ev,
+                "evidence": ev,
+            }
+        except ValueError as err:
+            return {
+                "status": "unknown",
+                "stage": "pending_intro",
+                "greeting_evidence": greeting_hit,
+                "error": f"已进入会话，但直发首联消息未核验（{err}），已记为待补介绍",
+            }
+    finally:
+        # Prevent Safari tab leak when BOSS redirects job_tab or spawns new /web/geek/chat tabs
+        try:
+            job_url_now = run_js(job_win, job_tab, "location.href") or ""
+            if str(job_url_now).startswith(ORIGIN + "/web/geek/chat") and (job_win, job_tab) != (chat_win, chat_tab):
+                set_tab_url(job_win, job_tab, ORIGIN + "/web/geek/jobs")
+        except Exception:
+            pass
+        prune_extra_chat_tabs()
 
 
 def run_safari(task):

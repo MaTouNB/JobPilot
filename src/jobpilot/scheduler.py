@@ -72,11 +72,12 @@ def _execute_verify_unknown(
         return "confirmed", evidence, "completed"
 
     if parent_kind == "outreach" and intro_or_text:
-        default_greeting = payload.get("default_greeting") or "Boss，您好"
-        greeting_seen = any(default_greeting in text for text in my_texts) or payload.get("pending_stage") in {
-            "pending_intro",
-            "already_chatting",
-        }
+        default_greeting = (payload.get("default_greeting") or "").strip()
+        greeting_seen = (
+            not default_greeting
+            or any(default_greeting in text for text in my_texts)
+            or payload.get("pending_stage") in {"pending_intro", "already_chatting"}
+        )
         if greeting_seen:
             try:
                 with browser_lock(wait_seconds=lock_wait, lock_file=lock_file):
@@ -179,7 +180,8 @@ def run_once(
                             "job_id": job_id,
                             "token": task["token"],
                             "intro": task["draft_text"],
-                            "default_greeting": payload.get("default_greeting") or "Boss，您好",
+                            "default_greeting": payload.get("default_greeting") or "",
+                            "require_greeting": bool(payload.get("require_greeting", False)),
                             "allow_micro": allow_micro,
                         },
                         runner=runner,

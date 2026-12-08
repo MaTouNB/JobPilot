@@ -99,17 +99,19 @@ class WaveAndLockTest(unittest.TestCase):
                 "company": f"示例公司{i}",
                 "role": "AI工程师",
                 "city": "排除城" if i == 1 else "杭州",
+                "company_scale": "0-20人" if i == 5 else "100-499人",
                 "recruiter": f"招聘者{i}",
                 "jd_snapshot": "Python / Agent",
             }
-            for i in range(1, 5)
+            for i in range(1, 6)
         ]
         with self.db:
             jdb.import_records(self.db, records, save=True)
 
         candidates = [
             {"job_id": 1, "intro": "会被城市规则跳过"},
-            {"job_id": 2, "intro": "会被微型公司规则跳过"},
+            {"job_id": 5, "intro": "会被搜索快照里的 0-20人 前置跳过（不调浏览器）"},
+            {"job_id": 2, "intro": "会被详情页微型公司规则跳过"},
             {"job_id": 3, "intro": "正常首联成功 1"},
             {"job_id": 4, "intro": "触发上限停机"},
         ]
@@ -117,10 +119,12 @@ class WaveAndLockTest(unittest.TestCase):
         sleeps = []
 
         def mock_runner(task):
+            if task["company"] == "示例公司5":
+                raise AssertionError("Should have pre-skipped micro company from snapshot scale")
             if task["company"] == "示例公司2":
                 return {"status": "unknown", "stage": "micro_company_skipped", "error": "0-20人跳过"}
             if task["company"] == "示例公司3":
-                return {"status": "confirmed", "stage": "completed", "evidence": "双条核验通过"}
+                return {"status": "confirmed", "stage": "completed", "evidence": "直发首联核验通过"}
             if task["company"] == "示例公司4":
                 return {"status": "unknown", "stage": "platform_limit", "error": "今日沟通次数已达上限"}
             raise AssertionError(task)
@@ -141,8 +145,9 @@ class WaveAndLockTest(unittest.TestCase):
         self.assertTrue(res["stop_reason"].startswith("stop_signal (platform_limit)"))
         self.assertEqual(res["results"][0]["reason"], "excluded_city")
         self.assertEqual(res["results"][1]["stage"], "micro_company_skipped")
-        self.assertEqual(res["results"][2]["status"], "confirmed")
-        self.assertEqual(res["results"][3]["stage"], "platform_limit")
+        self.assertEqual(res["results"][2]["stage"], "micro_company_skipped")
+        self.assertEqual(res["results"][3]["status"], "confirmed")
+        self.assertEqual(res["results"][4]["stage"], "platform_limit")
         self.assertTrue(Path(res["log_path"]).is_file())
 
 

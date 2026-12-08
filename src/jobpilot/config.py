@@ -27,7 +27,8 @@ class Settings:
     lock_path: Path = Path.home() / ".jobpilot" / "browser.lock"
     daily_cap: int = 150
     wave_limit: int = 35
-    default_greeting: str = "Boss，您好"
+    default_greeting: str = ""
+    require_greeting: bool = False
     skip_micro_company: bool = True
     excluded_cities: tuple[str, ...] = ()
     readonly_ledgers: tuple[Path, ...] = ()
@@ -87,10 +88,11 @@ def load_settings(
 
     daily_cap = int(os.environ.get("JOBPILOT_DAILY_CAP") or raw.get("daily_cap") or 150)
     wave_limit = int(os.environ.get("JOBPILOT_WAVE_LIMIT") or raw.get("wave_limit") or 35)
+    env_greeting = os.environ.get("JOBPILOT_DEFAULT_GREETING")
     default_greeting = (
-        os.environ.get("JOBPILOT_DEFAULT_GREETING")
-        or str(raw.get("default_greeting") or "Boss，您好")
-    )
+        env_greeting if env_greeting is not None else str(raw.get("default_greeting") or "")
+    ).strip()
+    require_greeting = bool(raw.get("require_greeting", False))
     skip_micro = bool(raw.get("skip_micro_company", True))
     excluded_cities = tuple(str(c).strip() for c in (raw.get("excluded_cities") or []) if str(c).strip())
 
@@ -119,6 +121,7 @@ def load_settings(
         daily_cap=daily_cap,
         wave_limit=wave_limit,
         default_greeting=default_greeting,
+        require_greeting=require_greeting,
         skip_micro_company=skip_micro,
         excluded_cities=excluded_cities,
         readonly_ledgers=readonly_ledgers,

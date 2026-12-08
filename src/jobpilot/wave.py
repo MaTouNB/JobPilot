@@ -12,6 +12,7 @@ from jobpilot import runlog, state_machine, store
 from jobpilot.common import now, shanghai_today
 from jobpilot.config import PacingConfig
 from jobpilot.drivers import run_browser
+from jobpilot.drivers.safari import is_micro_company
 from jobpilot.lock import browser_lock
 
 Runner = Callable[[dict[str, Any]], dict[str, Any]]
@@ -120,6 +121,7 @@ def run_scan_plan(
             summary_lines.append(
                 f"[job#{row['id']}] dup={dup['duplicate']}({dup.get('match_kind') or 'none'}) "
                 f"btn={raw.get('chat_button_text', '')} | {raw.get('city', '')} | "
+                f"{raw.get('salary_display', '')} | {raw.get('company_scale', '')} | "
                 f"{raw.get('education_requirement', '')} | {raw.get('experience_requirement', '')} | "
                 f"{raw.get('company', '')} | {raw.get('role', '')} | {raw.get('recruiter', '')}\n"
                 f"        URL: {raw.get('url', '')}\n"
@@ -145,7 +147,8 @@ def run_wave_outreach(
     *,
     wave_limit: int = 35,
     daily_cap: int = 150,
-    default_greeting: str = "Boss，您好",
+    default_greeting: str = "",
+    require_greeting: bool = False,
     skip_micro_company: bool = True,
     excluded_cities: tuple[str, ...] = (),
     pacing: PacingConfig | None = None,
@@ -214,6 +217,23 @@ def run_wave_outreach(
             results.append({"job_id": job_id, "company": company, "city": city, "status": "skipped", "reason": "excluded_city"})
             continue
 
+        scale = str(record.get("company_scale") or "")
+        if skip_micro_company and scale and is_micro_company(scale):
+            if job_id is not None:
+                with db:
+                    state_machine.try_auto_transition(db, int(job_id), "skipped", reason=f"预检微型公司跳过：{scale}")
+            results.append(
+                {
+                    "job_id": job_id,
+                    "company": company,
+                    "role": role,
+                    "status": "skipped",
+                    "stage": "micro_company_skipped",
+                    "reason": f"搜索快照规模为「{scale}」，前置跳过",
+                }
+            )
+            continue
+
         dup = store.check_duplicate(dedup, record)
         if dup["duplicate"]:
             results.append(
@@ -273,6 +293,7 @@ def run_wave_outreach(
                         "role": role,
                         "recruiter": recruiter,
                         "default_greeting": default_greeting,
+                        "require_greeting": require_greeting,
                         "intro": intro,
                         "allow_micro": not skip_micro_company,
                     }

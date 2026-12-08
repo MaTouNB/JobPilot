@@ -98,7 +98,8 @@ def handle(
                 "role": field(record, "role"),
                 "recruiter": field(record, "recruiter"),
                 "intro": intro,
-                "default_greeting": field(data, "default_greeting") or "Boss，您好",
+                "default_greeting": field(data, "default_greeting"),
+                "require_greeting": bool(data.get("require_greeting", False)),
                 "allow_micro": bool(data.get("allow_micro", False)),
             }
         elif kind in {"text", "feedback"}:
