@@ -5,6 +5,7 @@
 > 把「**大脑（LLM 读 JD & 写定制草稿）**」「**骨架（SQLite 状态机 / 队列 / 去重 / 审批闸门）**」「**手（macOS Safari 后台静默驱动 / Chrome CDP）**」彻底解耦，让 Claude Code / Codex / Cursor / Antigravity / Gemini CLI 变成靠谱、可控、不编造履历的求职搭子。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Release](https://img.shields.io/badge/Version-v0.2.0-orange.svg)](CHANGELOG.md)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
 [![Zero Dependencies](https://img.shields.io/badge/Core_Deps-Zero_(Stdlib)-brightgreen.svg)](pyproject.toml)
 
@@ -205,6 +206,7 @@ JobPilot/
 - [03 · 搭配 AI Agent 实战工作流](docs/03-agent-workflow.md)
 - [04 · 可定制化配置指南（含具体示例）](docs/04-customization-guide.md)
 - [05 · BOSS 直聘求职端页面 DOM、URI 与交互避坑手册](docs/05-boss-dom-handbook.md)
+- [CHANGELOG · 版本更新日志](CHANGELOG.md)
 
 ---
 

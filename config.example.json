@@ -2,7 +2,8 @@
   "driver": "safari",
   "daily_cap": 150,
   "wave_limit": 35,
-  "default_greeting": "Boss，您好",
+  "default_greeting": "",
+  "require_greeting": false,
   "skip_micro_company": true,
   "excluded_cities": [],
   "pacing": {
