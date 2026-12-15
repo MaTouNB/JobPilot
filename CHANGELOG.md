@@ -4,6 +4,25 @@ All notable changes to **JobPilot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-15
+
+### Added
+- **Standalone cross-platform filtering engine (`src/jobpilot/filters.py`)**:
+  - **2D `scale × funding_stage` company quality filter**: blocks `0-20人` micro companies across all rounds (`micro_company_skipped`), blocks unfunded/unknown (`small_unfunded_skipped`) and angel-round (`small_angel_skipped`, overridable) `20-99人` small companies while allowing VC-backed `A/B/C/D/已上市` teams, and allows `100人以上` mid/large companies across all stages.
+  - **Local junk company blocklist (`data/junk_companies.json`)**: deterministic exact or `>=4`-character normalized substring matching (`junk_company_skipped`) to avoid collateral false-blocking of affiliated parent brands; ships with `templates/junk_companies.example.json`.
+  - **Junk/bait role pattern filter (`junk_role_skipped`)**: blocks obvious spam/low-value roles (riders, telemarketing, bait training loans, pure manual labeling, etc.) with zero false positives on legitimate engineering/presales/implementation/QA/ops roles.
+  - **Native BOSS URL filter encoding**: supports `scale`, `stage`, `degree`, and `experience` labels or numeric codes in `jobpilot scan` and scan plans (`SCALE_CODES`, `STAGE_CODES`, `DEGREE_CODES`, `EXP_CODES`).
+- **Safe `mark_not_interested` action (`jobpilot not-interested`)**:
+  - Marks existing spam chats or `新招呼` threads as `不感兴趣` in Safari with virtual-list `scrollToIndex`, safe reason-modal selection (strictly avoiding any `屏蔽公司` option), and `relationType === 5` / removal verification, with optional `--record-junk` persistence.
+- **Local blocklist CLI (`jobpilot junk list | add | check`)**: inspect, append, and dry-check filtering rules from the command line.
+- **Protocol & vetting upgrades**: documented 5-point first-round outsourcing vetting checklist, daily quota clarification (existing-chat follow-ups do not consume the daily new-outreach cap), and recommendation-feed hygiene rules.
+- **Expanded unit test suite**: added `tests/test_filters.py` covering 2D scale × stage filtering, URL param encoding, junk blocklist matching, role regex precision, wave normal-skip handling, and `jobpilot junk` CLI.
+
+### Changed
+- `safari.py` now extracts `brandScaleName`, `brandStageName`, and `brandIndustry` from search card Vue data and skips blocked cards before clicking into detail panes.
+- `wave.py` now pre-evaluates `evaluate_junk_filter` on snapshot metadata and classifies all 5 filter skip stages + `already_chatting` as `NORMAL_SKIP_STAGES` (never incrementing `consecutive_errors`).
+- `config.py` and `config.example.json` expose `allow_unfunded_small`, `allow_angel_small`, `allow_junk`, and `junk_companies_path`.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

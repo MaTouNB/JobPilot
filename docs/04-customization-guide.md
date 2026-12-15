@@ -50,7 +50,11 @@ JobPilot 把**引擎逻辑**（`src/jobpilot/`）与**个人求职策略**（`co
 ```
 
 - **Windows / Linux 用户**只需把 `"driver"` 改成 `"chrome"`（或设置 `export JOBPILOT_DRIVER=chrome`）。
-- **接受早期创业团队（0–20 人）**：把 `"skip_micro_company"` 改为 `false`，或命令行临时加 `--allow-micro`。
+- **放宽二维规模×融资筛选**：
+  - 接受 `0–20 人` 早期创业团队：设 `"skip_micro_company": false`（或命令行加 `--allow-micro`）；
+  - 接受 `20–99 人` 未融资/不需要融资小厂：设 `"allow_unfunded_small": true`（或 `--allow-unfunded-small`）；
+  - 接受 `20–99 人` 天使轮团队：设 `"allow_angel_small": true`（或 `--allow-angel-small`）。
+- **维护本地垃圾拦截名单**：参考 `templates/junk_companies.example.json`，使用 `jobpilot junk add --company "示例公司" --reason "原因"` 追加，或运行 `jobpilot junk check --company ... --scale ... --stage ...` 预先验证命中情况。
 - **接入历史投递记录去重**：把你以前整理的 JSON 台账路径填进 `"readonly_ledgers"`，系统以只读方式索引 `url` / `platform_job_id` / `company+role+city`，自动跳过已投过的岗位。
 
 ---

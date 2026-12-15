@@ -5,6 +5,10 @@
   "default_greeting": "",
   "require_greeting": false,
   "skip_micro_company": true,
+  "allow_unfunded_small": false,
+  "allow_angel_small": false,
+  "allow_junk": false,
+  "junk_companies_path": "./data/junk_companies.json",
   "excluded_cities": [],
   "pacing": {
     "outreach_min_seconds": 8.0,
