@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from jobpilot import browser, monitor, scheduler, state_machine, store, ui, watcher, wave
+from jobpilot import browser, filters, monitor, scheduler, state_machine, store, ui, watcher, wave
 from jobpilot import db as jdb
 from jobpilot.config import load_settings
 from jobpilot.drivers import run_browser
@@ -84,6 +84,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_scan.add_argument("--cities", default="", help="逗号分隔城市列表（无 --plan 时使用）")
     p_scan.add_argument("--keywords", default="", help="逗号分隔关键词列表（无 --plan 时使用）")
     p_scan.add_argument("--limit", type=int, default=15, help="每城上限")
+    p_scan.add_argument("--scale", default="", help="公司规模筛选（如 100-499人,500-999人 或 303,304）")
+    p_scan.add_argument("--stage", default="", help="融资阶段筛选（如 A轮,B轮,已上市 或 803,804,807）")
+    p_scan.add_argument("--degree", default="", help="学历筛选（如 大专,本科）")
+    p_scan.add_argument("--experience", default="", help="经验筛选（如 经验不限,1年以内,1-3年）")
+    p_scan.add_argument("--no-filter-company", action="store_true", help="关闭扫描期二维质量/垃圾过滤")
+    p_scan.add_argument("--allow-micro", action="store_true", help="允许 0-20 人微型公司")
+    p_scan.add_argument("--allow-unfunded-small", action="store_true", help="允许 20-99 人未融资/不需要融资公司")
+    p_scan.add_argument("--allow-angel-small", action="store_true", help="允许 20-99 人天使轮公司")
+    p_scan.add_argument("--allow-junk", action="store_true", help="跳过本地垃圾名单与水岗关键词拦截")
     p_scan.add_argument("--tag", default="", help="本次扫描输出文件前缀标签")
 
     p_wave = sub.add_parser("wave-outreach", help="按节流与熔断策略执行一波定制首联")
@@ -91,6 +100,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_wave.add_argument("--wave-limit", type=int, default=None, help="本波成功上限")
     p_wave.add_argument("--daily-cap", type=int, default=None, help="当日总首联上限")
     p_wave.add_argument("--allow-micro", action="store_true", help="允许 0-20 人微型公司")
+    p_wave.add_argument("--allow-unfunded-small", action="store_true", help="允许 20-99 人未融资/不需要融资公司")
+    p_wave.add_argument("--allow-angel-small", action="store_true", help="允许 20-99 人天使轮公司")
+    p_wave.add_argument("--allow-junk", action="store_true", help="跳过本地垃圾名单与水岗关键词拦截")
     p_wave.add_argument("--dry-run", action="store_true", help="仅做去重与护栏预检，不操作浏览器")
 
     p_jobs = sub.add_parser("jobs", help="查看 SQLite 岗位池（附带去重状态）")
@@ -178,6 +190,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_dup.add_argument("--city", default="")
     p_dup.add_argument("--recruiter", default="")
 
+    p_ni = sub.add_parser("not-interested", help="将已有会话或新招呼标记为「不感兴趣」（绝不触碰屏蔽公司）")
+    p_ni.add_argument("--company", default="", help="目标公司名")
+    p_ni.add_argument("--recruiter", default="", help="目标招聘者姓名")
+    p_ni.add_argument("--preview-hint", default="", help="最新消息摘要片段（可选，用于精确匹配）")
+    p_ni.add_argument("--tab-scope", choices=["all", "new_greeting"], default="all", help="会话列表范围")
+    p_ni.add_argument("--record-junk", action="store_true", help="标记成功后顺带写入本地垃圾公司拦截名单")
+    p_ni.add_argument("--junk-reason", default="", help="写入垃圾名单的备注原因")
+
+    p_junk = sub.add_parser("junk", help="管理本地垃圾公司拦截名单与测试过滤规则")
+    junk_sub = p_junk.add_subparsers(dest="junk_cmd", required=True)
+    junk_sub.add_parser("list", help="列出本地垃圾公司拦截名单")
+    p_jadd = junk_sub.add_parser("add", help="添加公司到本地垃圾拦截名单")
+    p_jadd.add_argument("--company", required=True)
+    p_jadd.add_argument("--reason", default="")
+    p_jchk = junk_sub.add_parser("check", help="测试某公司/岗位/规模/融资是否会被过滤拦截")
+    p_jchk.add_argument("--company", default="")
+    p_jchk.add_argument("--role", default="")
+    p_jchk.add_argument("--scale", default="")
+    p_jchk.add_argument("--stage", default="")
+
     return parser
 
 
@@ -260,6 +292,11 @@ def main(argv: list[str] | None = None) -> None:
                 if not cities or not keywords:
                     raise SystemExit("请提供 --plan 或同时提供 --cities 和 --keywords")
                 plan = [{"city": c, "keywords": keywords, "limit": args.limit} for c in cities]
+                for opt_key in ("scale", "stage", "degree", "experience"):
+                    val = getattr(args, opt_key, "")
+                    if val:
+                        for item in plan:
+                            item[opt_key] = val
             _print(
                 wave.run_scan_plan(
                     db,
@@ -271,6 +308,12 @@ def main(argv: list[str] | None = None) -> None:
                     ledger_paths=settings.readonly_ledgers,
                     jsonl_dirs=settings.readonly_jsonl_dirs,
                     city_pause_seconds=settings.pacing.scan_city_pause_seconds,
+                    filter_company=not args.no_filter_company,
+                    allow_micro=(True if args.allow_micro else not settings.skip_micro_company),
+                    allow_unfunded_small=(True if args.allow_unfunded_small else settings.allow_unfunded_small),
+                    allow_angel_small=(True if args.allow_angel_small else settings.allow_angel_small),
+                    allow_junk=(True if args.allow_junk else settings.allow_junk),
+                    junk_path=settings.junk_companies_path,
                 )
             )
         elif args.command == "wave-outreach":
@@ -287,6 +330,10 @@ def main(argv: list[str] | None = None) -> None:
                     default_greeting=settings.default_greeting,
                     require_greeting=settings.require_greeting,
                     skip_micro_company=(False if args.allow_micro else settings.skip_micro_company),
+                    allow_unfunded_small=(True if args.allow_unfunded_small else settings.allow_unfunded_small),
+                    allow_angel_small=(True if args.allow_angel_small else settings.allow_angel_small),
+                    allow_junk=(True if args.allow_junk else settings.allow_junk),
+                    junk_path=settings.junk_companies_path,
                     excluded_cities=settings.excluded_cities,
                     pacing=settings.pacing,
                     output_root=settings.output_dir,
@@ -316,7 +363,12 @@ def main(argv: list[str] | None = None) -> None:
             _print(
                 browser.handle(
                     db,
-                    {"kind": "job_detail", "url": args.url, "fetch_company_page": args.fetch_company},
+                    {
+                        "kind": "job_detail",
+                        "url": args.url,
+                        "fetch_company_page": args.fetch_company,
+                        "junk_path": str(settings.junk_companies_path),
+                    },
                     runner=_runner,
                     lock_file=settings.lock_path,
                 )
@@ -459,3 +511,50 @@ def main(argv: list[str] | None = None) -> None:
                     },
                 )
             )
+        elif args.command == "not-interested":
+            _print(
+                browser.handle(
+                    db,
+                    {
+                        "kind": "mark_not_interested",
+                        "company": args.company,
+                        "recruiter": args.recruiter,
+                        "preview_hint": args.preview_hint,
+                        "tab_scope": args.tab_scope,
+                        "record_junk_company": args.record_junk,
+                        "junk_reason": args.junk_reason,
+                        "junk_path": str(settings.junk_companies_path),
+                    },
+                    runner=_runner,
+                    lock_file=settings.lock_path,
+                )
+            )
+        elif args.command == "junk":
+            if args.junk_cmd == "list":
+                entries = filters.load_junk_companies(settings.junk_companies_path)
+                _print({"path": str(settings.junk_companies_path), "count": len(entries), "companies": entries})
+            elif args.junk_cmd == "add":
+                added = filters.save_junk_company(
+                    args.company, args.reason, path=settings.junk_companies_path
+                )
+                _print(
+                    {
+                        "added": added,
+                        "company": args.company,
+                        "reason": args.reason,
+                        "path": str(settings.junk_companies_path),
+                    }
+                )
+            elif args.junk_cmd == "check":
+                blocked, stage, reason = filters.evaluate_junk_filter(
+                    company=args.company,
+                    role=args.role,
+                    scale_text=args.scale,
+                    stage_text=args.stage,
+                    junk_path=settings.junk_companies_path,
+                    allow_micro=not settings.skip_micro_company,
+                    allow_unfunded_small=settings.allow_unfunded_small,
+                    allow_angel_small=settings.allow_angel_small,
+                    allow_junk=settings.allow_junk,
+                )
+                _print({"blocked": blocked, "stage": stage, "reason": reason})
