@@ -5,7 +5,7 @@
 > 把「**大脑（LLM 读 JD & 写定制草稿）**」「**骨架（SQLite 状态机 / 队列 / 去重 / 审批闸门）**」「**手（macOS Safari 后台静默驱动 / Chrome CDP）**」彻底解耦，让 Claude Code / Codex / Cursor / Antigravity / Gemini CLI 变成靠谱、可控、不编造履历的求职搭子。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Version-v0.2.0-orange.svg)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/Version-v0.3.0-orange.svg)](CHANGELOG.md)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
 [![Zero Dependencies](https://img.shields.io/badge/Core_Deps-Zero_(Stdlib)-brightgreen.svg)](pyproject.toml)
 
@@ -26,8 +26,9 @@
    - 跨进程文件锁防并发串会话；UUID `token` 防重试重发；
    - **任务执行状态机**（`needs_draft -> planned / awaiting_approval -> running -> confirmed / unknown`）+ **岗位生命周期状态机**（`discovered -> shortlisted -> contacted -> chatting -> resume_requested -> resume_sent -> interview -> offer`），代码级强校验合法流转并记录完整审计历史；
    - 两步首联如果只发出默认招呼，自动记 `pending_intro` 并在下一轮以最高优先级补发。
-4. **类人节流 + 熔断停机 + 双模实时监控（终端 & 极简本地网页）**：
-   - 内置随机抖动（8–14s/条、每 10 条休息 18–25s）、微型公司过滤、排除城市护栏；遇安全验证/登录失效/日上限**立即停机交人处理**；
+4. **智能二维过滤 + 推荐流净化 + 双模实时监控（终端 & 极简本地网页）**：
+   - 内置「规模 × 融资轮次」二维过滤（默认拦截 `0-20人` 微企及未融资 `20-99人` 小厂、放行机构背书 A/B/C/D/上市小厂及 `100人+` 中大厂）、本地垃圾公司名单与水岗拦截（`src/jobpilot/filters.py`），以及安全的 `jobpilot not-interested` 推荐流净化（绝不误点「屏蔽公司」）；
+   - 内置随机抖动（8–14s/条、每 10 条休息 18–25s）、排除城市护栏；遇安全验证/登录失效/日上限**立即停机交人处理**；
    - **终端党**：`jobpilot watch` 每 2 秒只读刷新进度条、实时投递公司明细与状态机漏斗；
    - **图形界面党**：`jobpilot ui --open` 一键启动零依赖单文件本地监控台（`127.0.0.1:8765`，SSE 实时推送），支持 3 个极简 Tab：**投递动态**（左列公司、右看话术与时间线、一键标面试）、**待我拍板**（直接改字批准审批草稿）、**整体进度**（转化漏斗），均不抢占浏览器全局锁。
 5. **开箱即用的 AI Agent 规范**：仓库内置 [AGENTS.md](AGENTS.md) 和 [SKILL.md](SKILL.md)，用任意主流 AI Coding Agent 打开项目即可按协议直接协作。
@@ -103,8 +104,8 @@ jobpilot status
 jobpilot poll                                 # 单次检查未读并入队 reply 任务
 jobpilot poll --loop --interval 45            # 后台 45 秒轮询值守
 
-# 2. 分城多词扫描（自动入库 + 去重摘要）
-jobpilot scan --cities 杭州,深圳 --keywords AI应用开发,Agent --limit 15
+# 2. 分城多词扫描（支持规模/融资/学历/经验原生筛选 + 自动入库与过滤）
+jobpilot scan --cities 杭州,深圳 --keywords AI应用开发,Agent --scale 100-499人,500-999人 --limit 15
 jobpilot scan --plan templates/scan_plan.example.json --tag w1
 
 # 3. 查看未联系新岗位 & 拉取完整 JD
@@ -129,7 +130,13 @@ jobpilot watch --once                         # 输出单帧快照
 jobpilot pipeline                             # 查看岗位生命周期漏斗与流转历史
 jobpilot stage --job-id 1 --to interview --reason "周四一面"
 
-# 7. 今日进度与多源去重查询
+# 7. 推荐流净化与本地垃圾拦截名单管理
+jobpilot junk list                            # 查看本地垃圾公司拦截名单
+jobpilot junk add --company "示例垃圾公司" --reason "纯水岗/坑外包"
+jobpilot junk check --company "示例科技" --role "IT运维" --scale 20-99人 --stage 未融资
+jobpilot not-interested --company "示例广告公司" --tab-scope new_greeting --record-junk
+
+# 8. 今日进度与多源去重查询
 jobpilot stats
 jobpilot check-dedup --company "示例科技" --role "AI工程师"
 ```
@@ -175,6 +182,7 @@ JobPilot/
 ├── config.example.json            # 运行参数、节流与多源去重配置模板
 ├── src/jobpilot/
 │   ├── config.py                  # 配置加载（CLI 参数 > 环境变量 > config.json）
+│   ├── filters.py                 # 二维规模×融资过滤、本地垃圾公司名单、水岗正则与 URL 筛选编码
 │   ├── db.py                      # SQLite 模式迁移与岗位快照入库
 │   ├── lock.py                    # 跨进程单写者文件锁（Unix fcntl / Windows msvcrt）
 │   ├── state_machine.py           # 双层显式状态机（任务执行状态机 + 岗位业务漏斗状态机）

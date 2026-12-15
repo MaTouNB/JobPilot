@@ -136,7 +136,16 @@ def build_dedup_index(
                 if (
                     rec.get("kind") in {"outreach_blocked"}
                     or rec.get("status") == "failed"
-                    or rec.get("stage") in {"error", "dedup_skipped", "micro_company_skipped"}
+                    or rec.get("stage")
+                    in {
+                        "error",
+                        "dedup_skipped",
+                        "micro_company_skipped",
+                        "small_unfunded_skipped",
+                        "small_angel_skipped",
+                        "junk_company_skipped",
+                        "junk_role_skipped",
+                    }
                 ):
                     continue
                 _add_record_to_index(index, rec, f"jsonl:{d.name}/{file.name}")

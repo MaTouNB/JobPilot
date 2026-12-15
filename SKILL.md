@@ -21,10 +21,12 @@ Use this skill when the user wants AI assistance for job searching on BOSS Zhipi
 | Poll unread HR messages (no LLM) | `jobpilot poll` |
 | Claim next draft task with chat context | `jobpilot next-draft-task --fetch-chat` |
 | Submit reply draft | `jobpilot submit-draft --task-id <id> --text "<reply>" [--approval-gate <gate>]` |
-| Scan jobs by plan or city/keywords | `jobpilot scan --cities <c1,c2> --keywords <k1,k2> --limit 15` |
+| Scan jobs by plan or city/keywords | `jobpilot scan --cities <c1,c2> --keywords <k1,k2> [--scale ...] [--stage ...] --limit 15` |
 | List uncontacted jobs in SQLite | `jobpilot jobs --only-new --limit 30` |
 | Inspect full JD & company size | `jobpilot job-detail --url <boss_job_url>` |
 | Dry-run & execute paced outreach wave | `jobpilot wave-outreach --file <wave.json> [--dry-run]` |
+| Mark spam chat as Not Interested | `jobpilot not-interested --company <name> [--tab-scope new_greeting] [--record-junk]` |
+| Manage local junk blocklist | `jobpilot junk list \| add \| check` |
 | Drain priority queue | `jobpilot drain --max-tasks 10` |
 | Approve / reject gated task | `jobpilot approve --task-id <id>` / `jobpilot reject --task-id <id>` |
 

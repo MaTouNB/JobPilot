@@ -5,6 +5,22 @@ import subprocess
 import time
 from urllib.parse import urlencode, urlsplit
 
+from jobpilot.filters import (
+    DEGREE_CODES,
+    EXP_CODES,
+    JUNK_ROLE_PATTERN,
+    SCALE_CODES,
+    STAGE_CODES,
+    encode_filter_param as _encode_filter_param,
+    evaluate_company_filter,
+    evaluate_junk_filter,
+    is_large_or_mid_company,
+    is_micro_company,
+    is_small_company,
+    load_junk_companies,
+    save_junk_company,
+)
+
 ORIGIN = "https://www.zhipin.com"
 
 CITIES = {
@@ -246,11 +262,6 @@ def do_inspect():
     for t in tabs:
         out.append({"window": t["window"], "tab": t["tab"], "url": t["url"], "title": t["title"], "state": observe_tab(t["window"], t["tab"])})
     return {"driver": "safari", "tabs": out}
-
-
-def is_micro_company(scale_text: str) -> bool:
-    s = (scale_text or "").replace(" ", "").strip()
-    return bool(re.search(r"0-20人|<20人|20人以下", s))
 
 
 def do_unread(max_scrolls=12):
@@ -569,6 +580,23 @@ def do_job_detail(task):
     data["platform"] = "BOSS"
     data["platform_job_id"] = _job_key(data.get("url") or url)
     data["is_micro_company"] = is_micro_company(data.get("company_scale") or "")
+    blocked, skip_stage, skip_reason = evaluate_company_filter(
+        data.get("company_scale") or "",
+        data.get("funding_stage") or "",
+    )
+    data["company_filter_blocked"] = blocked
+    data["company_filter_stage"] = skip_stage
+    data["company_filter_reason"] = skip_reason
+    junk_blocked, junk_stage, junk_reason = evaluate_junk_filter(
+        company=data.get("company") or "",
+        role=data.get("role") or "",
+        scale_text=data.get("company_scale") or "",
+        stage_text=data.get("funding_stage") or "",
+        junk_path=task.get("junk_path"),
+    )
+    data["junk_filter_blocked"] = junk_blocked
+    data["junk_filter_stage"] = junk_stage
+    data["junk_filter_reason"] = junk_reason
     return data
 
 
@@ -578,6 +606,22 @@ def do_search(task):
     problems = []
     seen = set()
     limit = int(task.get("limit") or 20)
+
+    filter_company = bool(task.get("filter_company", True))
+    allow_micro = bool(task.get("allow_micro"))
+    allow_unfunded_small = bool(task.get("allow_unfunded_small"))
+    allow_angel_small = bool(task.get("allow_angel_small"))
+
+    extra_params = {}
+    for key_name, code_map in (
+        ("scale", SCALE_CODES),
+        ("stage", STAGE_CODES),
+        ("degree", DEGREE_CODES),
+        ("experience", EXP_CODES),
+    ):
+        encoded = _encode_filter_param(task.get(key_name), code_map)
+        if encoded:
+            extra_params[key_name] = encoded
 
     first_query = True
     for city in task.get("cities") or []:
@@ -591,7 +635,9 @@ def do_search(task):
             if not first_query:
                 time.sleep(random.uniform(3.2, 5.2))
             first_query = False
-            url = f"{ORIGIN}/web/geek/jobs?{urlencode({'city': code, 'query': kw})}"
+            qparams = {"city": code, "query": kw}
+            qparams.update(extra_params)
+            url = f"{ORIGIN}/web/geek/jobs?{urlencode(qparams)}"
             set_tab_url(win, tab, url)
             time.sleep(random.uniform(2.5, 3.8))
             _check_signed_in(win, tab)
@@ -617,10 +663,18 @@ def do_search(task):
                       const loc = (el.querySelector('.company-location')?.textContent || '').trim();
                       const salary = (el.querySelector('.job-salary')?.textContent || '').trim();
                       const ctags = [...el.querySelectorAll('.company-tag-list li')].map(e => (e.textContent || '').trim()).filter(Boolean);
-                      el.scrollIntoView({{block: 'center'}});
-                      const safe = el.querySelector('.tag-list') || el.querySelector('.job-salary') || el.querySelector('.job-info');
-                      if (safe) safe.click();
-                      return JSON.stringify({{url, role, company, loc, salary, ctags}});
+                      const vd = el.__vue__?.data || el.__vue__?.$props?.data || {{}};
+                      return JSON.stringify({{
+                        url,
+                        role,
+                        company,
+                        loc,
+                        salary,
+                        ctags,
+                        brand_scale: vd.brandScaleName || '',
+                        brand_stage: vd.brandStageName || '',
+                        brand_industry: vd.brandIndustry || ''
+                      }});
                     }})()''',
                 )
                 if not isinstance(meta, dict) or not meta.get("url"):
@@ -629,6 +683,44 @@ def do_search(task):
                 if not key or key in seen:
                     continue
                 seen.add(key)
+
+                ctags = meta.get("ctags") or []
+                scale_val = (meta.get("brand_scale") or "").strip() or next(
+                    (t for t in ctags if re.search(r"\d+-\d+人|\d+人以上|<20人|20人以下", t)),
+                    "",
+                )
+                stage_val = (meta.get("brand_stage") or "").strip() or next(
+                    (t for t in ctags if re.search(r"(轮|上市|不需要融资|未融资)", t)),
+                    "",
+                )
+                if filter_company:
+                    blocked, skip_stage, skip_reason = evaluate_junk_filter(
+                        company=meta.get("company") or "",
+                        role=meta.get("role") or "",
+                        scale_text=scale_val,
+                        stage_text=stage_val,
+                        junk_path=task.get("junk_path"),
+                        allow_micro=allow_micro,
+                        allow_unfunded_small=allow_unfunded_small,
+                        allow_angel_small=allow_angel_small,
+                        allow_junk=bool(task.get("allow_junk")),
+                    )
+                    if blocked:
+                        problems.append(f"{city}/{kw}：跳过 {meta.get('company')}（{skip_stage}：{skip_reason}）")
+                        continue
+
+                run_js(
+                    win,
+                    tab,
+                    f'''(() => {{
+                      const el = document.querySelectorAll('.job-card-wrap')[{idx}];
+                      if (!el) return '';
+                      el.scrollIntoView({{block: 'center'}});
+                      const safe = el.querySelector('.tag-list') || el.querySelector('.job-salary') || el.querySelector('.job-info');
+                      if (safe) safe.click();
+                      return 'ok';
+                    }})()''',
+                )
 
                 expected_norm = _norm(meta.get("role"))
                 detail = _wait_js(
@@ -656,8 +748,6 @@ def do_search(task):
                 city_val = tags[0] if len(tags) > 0 else (meta.get("loc") or city)
                 exp_val = tags[1] if len(tags) > 1 else ""
                 edu_val = tags[2] if len(tags) > 2 else next((t for t in tags if re.search(r"大专|本科|硕士|博士|学历|高中|中专", t)), "")
-                ctags = meta.get("ctags") or []
-                scale_val = next((t for t in ctags if re.search(r"\d+-\d+人|\d+人以上|<20人|20人以下", t)), "")
                 records.append(
                     {
                         "platform": "BOSS",
@@ -668,6 +758,8 @@ def do_search(task):
                         "city": city_val,
                         "salary_display": meta.get("salary") or "",
                         "company_scale": scale_val,
+                        "funding_stage": stage_val,
+                        "industry": (meta.get("brand_industry") or "").strip(),
                         "experience_requirement": exp_val,
                         "education_requirement": edu_val,
                         "recruiter": detail.get("recruiter") or "",
@@ -712,14 +804,28 @@ def do_outreach(task):
       const btnText = btns.length ? (btns[0].textContent || '').trim() : '';
       const siderItems = [...document.querySelectorAll('.sider-company p, .sider-company a, .sider-company span')].map(e => (e.textContent || '').replace(/\\s+/g, ' ').trim());
       const scale = siderItems.find(t => /^(\\d+-\\d+人|\\d+人以上|<20人|20人以下)/.test(t)) || '';
-      return JSON.stringify({url: location.href, role, company, btnText, scale});
+      const funding_stage = siderItems.find(t => /(轮|上市|不需要融资|未融资)/.test(t) && t.length <= 15) || '';
+      return JSON.stringify({url: location.href, role, company, btnText, scale, funding_stage});
     })()'''
     info = run_js(job_win, job_tab, verify_js) or {}
-    if not task.get("allow_micro") and is_micro_company(info.get("scale") or ""):
+    blocked, skip_stage, skip_reason = evaluate_junk_filter(
+        company=info.get("company") or task.get("company") or "",
+        role=info.get("role") or task.get("role") or "",
+        scale_text=info.get("scale") or "",
+        stage_text=info.get("funding_stage") or "",
+        junk_path=task.get("junk_path"),
+        allow_micro=bool(task.get("allow_micro")),
+        allow_unfunded_small=bool(task.get("allow_unfunded_small")),
+        allow_angel_small=bool(task.get("allow_angel_small")),
+        allow_junk=bool(task.get("allow_junk")),
+    )
+    if blocked:
         return {
             "status": "unknown",
-            "stage": "micro_company_skipped",
-            "error": f"公司规模为「{info.get('scale')}」，按 20 人以下排除规则跳过",
+            "stage": skip_stage,
+            "error": skip_reason,
+            "company_scale": info.get("scale") or "",
+            "funding_stage": info.get("funding_stage") or "",
         }
     if _job_key(info.get("url") or "") != key:
         raise ValueError(f"岗位 URL 核验不一致：{info.get('url')}")
@@ -881,6 +987,316 @@ def do_outreach(task):
         prune_extra_chat_tabs()
 
 
+def _select_chat_tab(win, tab, label_text: str):
+    """Click a chat list filter tab (e.g. 全部, 未读, 新招呼, 不感兴趣)."""
+    return run_js(
+        win,
+        tab,
+        f'''(() => {{
+          const target = {json.dumps(label_text)};
+          const btn = [...document.querySelectorAll('.chat-user span, .user-container span, .label-list span, .label-list li, li, a')]
+            .find(e => new RegExp('^' + target + '(\\\\(\\\\d+\\\\))?$').test((e.innerText || '').trim()));
+          if (!btn) return false;
+          btn.click();
+          return true;
+        }})()''',
+    )
+
+
+def do_mark_not_interested(task):
+    """Mark an existing BOSS chat or 新招呼 greeting as 不感兴趣 without touching 屏蔽公司."""
+    company = (task.get("company") or "").strip()
+    recruiter = (task.get("recruiter") or "").strip()
+    preview_hint = (task.get("preview_hint") or "").strip()
+    tab_scope = (task.get("tab_scope") or "all").strip()
+    preferred_reasons = task.get("preferred_reasons") or ["公司", "职位", "不合适", "重复推荐"]
+    record_junk = bool(task.get("record_junk_company"))
+    junk_reason = (task.get("junk_reason") or "").strip()
+    junk_path = task.get("junk_path")
+    load_scrolls = int(task.get("load_scrolls") or 8)
+
+    recruiter_short = recruiter.split()[0] if recruiter else ""
+    if not (company or recruiter_short):
+        raise ValueError("标记不感兴趣缺少公司或招聘者信息")
+
+    win, tab = _get_or_open_tab("chat")
+    _check_signed_in(win, tab)
+    _wait_js(win, tab, 'document.querySelectorAll(".chat-user, .main-wrap").length > 0', timeout=10.0)
+
+    try:
+        if tab_scope == "new_greeting":
+            _select_chat_tab(win, tab, "新招呼")
+            time.sleep(1.2)
+        else:
+            _select_chat_tab(win, tab, "全部")
+            time.sleep(0.8)
+
+        # Load list pages until target appears or list ends
+        found_meta = None
+        for _ in range(load_scrolls):
+            found_meta = run_js(
+                win,
+                tab,
+                f'''(() => {{
+                  const comp = {json.dumps(company)};
+                  const rec = {json.dumps(recruiter_short)};
+                  const hint = {json.dumps(preview_hint)};
+                  const chatV = document.querySelector('.main-wrap')?.__vue__;
+                  let bl = null;
+                  function walk(v) {{
+                    if (!v) return;
+                    const t = v.$options && (v.$options.name || v.$options._componentTag);
+                    if (t === 'boss-list' && v.list$ && !bl) bl = v;
+                    for (const c of (v.$children || [])) walk(c);
+                  }}
+                  walk(chatV);
+                  const list = (bl && bl.list$) || [];
+                  const idx = list.findIndex(f =>
+                    (!comp || (f.brandName || '').includes(comp)) &&
+                    (!rec || (f.name || '').includes(rec)) &&
+                    (!hint || (f.lastText || '').includes(hint))
+                  );
+                  if (idx >= 0) {{
+                    const hit = list[idx];
+                    const vl = (bl.$children || []).find(c =>
+                      c.$options && (c.$options.name === 'virtual-list' || c.$options._componentTag === 'virtual-list') && c.scrollToIndex
+                    );
+                    if (vl) vl.scrollToIndex(Math.max(0, idx - 2));
+                    return JSON.stringify({{
+                      found: true,
+                      index: idx,
+                      uniqueId: hit.uniqueId || '',
+                      brandName: hit.brandName || '',
+                      name: hit.name || '',
+                      relationType: hit.relationType
+                    }});
+                  }}
+                  if (!bl || !bl.hasMore$) return JSON.stringify({{found: false, hasMore: false}});
+                  if (bl.loadMore) bl.loadMore();
+                  return JSON.stringify({{found: false, hasMore: true}});
+                }})()''',
+            ) or {}
+            if found_meta.get("found") or not found_meta.get("hasMore"):
+                break
+            time.sleep(0.8)
+
+        if not found_meta or not found_meta.get("found"):
+            raise ValueError(f"未在当前会话列表找到目标：{company or recruiter_short}")
+
+        if found_meta.get("relationType") == 5:
+            if record_junk and company:
+                save_junk_company(company, junk_reason, path=junk_path)
+            return {
+                "status": "confirmed",
+                "already_marked": True,
+                "relation_type": 5,
+                "evidence": f"该会话已为不感兴趣状态：{company or recruiter_short}",
+            }
+
+        # Wait briefly for virtual-list render after scrollToIndex, then click matching .friend-content
+        time.sleep(0.45)
+        needle = company or recruiter_short
+        clicked_chat = _wait_js(
+            win,
+            tab,
+            f'''(() => {{
+              const comp = {json.dumps(company)};
+              const rec = {json.dumps(recruiter_short)};
+              const hint = {json.dumps(preview_hint)};
+              const nodes = [...document.querySelectorAll('.friend-content')];
+              let match = nodes.find(n =>
+                (!comp || n.innerText.includes(comp)) &&
+                (!rec || n.innerText.includes(rec)) &&
+                (!hint || n.innerText.includes(hint))
+              );
+              if (!match && comp) match = nodes.find(n => n.innerText.includes(comp));
+              if (!match) return '';
+              match.scrollIntoView({{block: 'center'}});
+              match.click();
+              return JSON.stringify({{ok: true}});
+            }})()''',
+            timeout=3.0,
+            interval=0.25,
+        ) or {}
+        if not clicked_chat.get("ok"):
+            raise ValueError(f"未能在 DOM 中定位会话卡片：{needle}")
+
+        hdr = _wait_js(
+            win,
+            tab,
+            f'''(() => {{
+              const h = (document.querySelector('.chat-conversation .top-info-content')?.innerText || '').replace(/\\s+/g, ' ').trim();
+              return h.includes({json.dumps(needle)}) ? JSON.stringify(h) : '';
+            }})()''',
+            timeout=6.0,
+        )
+        if not hdr:
+            raise ValueError(f"打开会话后头部核验超时：{needle}")
+        time.sleep(0.4)
+
+        # Open top-right menu and click ONLY 不感兴趣 (never 黑名单 / 屏蔽公司 / 删除 / 举报)
+        menu_res = run_js(
+            win,
+            tab,
+            '''(() => {
+              const ul = document.querySelector('.chat-conversation .more-setting');
+              let cur = ul, conv = null;
+              while (cur) {
+                if (cur.__vue__ && cur.__vue__.conversation$) { conv = cur.__vue__.conversation$; break; }
+                cur = cur.parentElement;
+              }
+              if (conv && conv.relationType === 5) return JSON.stringify({ok: true, already: true});
+              const lbl = document.querySelector('.chat-conversation .ui-dropmenu-label');
+              if (lbl) lbl.click();
+              const items = [...document.querySelectorAll('.chat-conversation .more-setting li, .chat-conversation .ui-dropmenu-list li')];
+              if (items.some(e => (e.innerText || '').trim() === '取消不感兴趣')) {
+                return JSON.stringify({ok: true, already: true});
+              }
+              const ni = items.find(e => (e.innerText || '').trim() === '不感兴趣');
+              if (!ni) return JSON.stringify({ok: false, error: '未找到不感兴趣菜单项'});
+              ni.click();
+              return JSON.stringify({ok: true, already: false});
+            })()''',
+        ) or {}
+        if not menu_res.get("ok"):
+            raise ValueError(menu_res.get("error") or "打开不感兴趣菜单失败")
+        if menu_res.get("already"):
+            if record_junk and company:
+                save_junk_company(company, junk_reason, path=junk_path)
+            return {
+                "status": "confirmed",
+                "already_marked": True,
+                "relation_type": 5,
+                "evidence": f"该会话已为不感兴趣状态：{hdr[:80]}",
+            }
+
+        # Wait for reason modal (.zp-dialog with 选择原因)
+        dlg_ready = _wait_js(
+            win,
+            tab,
+            '''(() => {
+              const dlg = [...document.querySelectorAll('.zp-dialog-wrap, .zp-dialog')]
+                .find(d => d.getClientRects().length > 0 && (d.innerText || '').includes('选择原因'));
+              return dlg ? true : false;
+            })()''',
+            timeout=4.5,
+            interval=0.25,
+        )
+        if not dlg_ready:
+            raise ValueError(f"点击不感兴趣后未弹出原因选择框：{needle}")
+
+        # Pick safe reason (never anything containing 屏蔽)
+        picked = run_js(
+            win,
+            tab,
+            f'''(() => {{
+              const prefs = {json.dumps(list(preferred_reasons))};
+              const dlg = [...document.querySelectorAll('.zp-dialog-wrap, .zp-dialog')]
+                .find(d => d.getClientRects().length > 0 && (d.innerText || '').includes('选择原因'));
+              if (!dlg) return JSON.stringify({{ok: false, error: '弹窗已消失'}});
+              const items = [...dlg.querySelectorAll('.zp-type-item')]
+                .filter(i => !/屏蔽/.test(i.innerText || ''));
+              let chosen = null;
+              for (const p of prefs) {{
+                const rx = new RegExp(p);
+                chosen = items.find(i => rx.test((i.innerText || '').trim()) && !/停招|重复/.test(i.innerText || ''));
+                if (chosen) break;
+              }}
+              if (!chosen) {{
+                chosen = items.find(i => !/停招|重复/.test(i.innerText || '')) || items[0];
+              }}
+              if (!chosen) return JSON.stringify({{ok: false, error: '无可选安全反馈原因'}});
+              chosen.click();
+              return JSON.stringify({{ok: true, reason: (chosen.innerText || '').trim()}});
+            }})()''',
+        ) or {}
+        if not picked.get("ok"):
+            raise ValueError(picked.get("error") or "选择不感兴趣原因失败")
+
+        time.sleep(0.3)
+        submit_res = run_js(
+            win,
+            tab,
+            '''(() => {
+              const dlg = [...document.querySelectorAll('.zp-dialog-wrap, .zp-dialog')]
+                .find(d => d.getClientRects().length > 0 && (d.innerText || '').includes('选择原因'));
+              if (!dlg) return JSON.stringify({ok: false, error: '提交前弹窗消失'});
+              const act = dlg.querySelector('.zp-type-item.actived');
+              const btn = dlg.querySelector('.zp-btn-sure');
+              if (!btn) return JSON.stringify({ok: false, error: '未找到确定按钮'});
+              btn.click();
+              return JSON.stringify({ok: true, actived: act ? (act.innerText || '').trim() : ''});
+            })()''',
+        ) or {}
+        if not submit_res.get("ok"):
+            raise ValueError(submit_res.get("error") or "点击确定提交失败")
+
+        # Verify modal closed and conversation either flipped to relationType=5 or left 新招呼
+        uid = found_meta.get("uniqueId") or ""
+        verified = _wait_js(
+            win,
+            tab,
+            f'''(() => {{
+              const dlgOpen = [...document.querySelectorAll('.zp-dialog')]
+                .some(d => d.getClientRects().length > 0 && (d.innerText || '').includes('选择原因'));
+              if (dlgOpen) return '';
+              const ul = document.querySelector('.chat-conversation .more-setting');
+              let cur = ul, conv = null;
+              while (cur) {{
+                if (cur.__vue__ && cur.__vue__.conversation$) {{ conv = cur.__vue__.conversation$; break; }}
+                cur = cur.parentElement;
+              }}
+              if (conv && conv.relationType === 5) {{
+                return JSON.stringify({{ok: true, via: 'relationType_5'}});
+              }}
+              const cancelLi = [...document.querySelectorAll('.chat-conversation .more-setting li')]
+                .some(e => (e.innerText || '').trim() === '取消不感兴趣');
+              if (cancelLi) return JSON.stringify({{ok: true, via: 'cancel_menu'}});
+
+              const uid = {json.dumps(uid)};
+              const comp = {json.dumps(company)};
+              const rec = {json.dumps(recruiter_short)};
+              const chatV = document.querySelector('.main-wrap')?.__vue__;
+              let bl = null;
+              function walk(v) {{
+                if (!v) return;
+                const t = v.$options && (v.$options.name || v.$options._componentTag);
+                if (t === 'boss-list' && v.list$ && !bl) bl = v;
+                for (const c of (v.$children || [])) walk(c);
+              }}
+              walk(chatV);
+              const list = (bl && bl.list$) || [];
+              const stillActive = list.find(f =>
+                (uid ? f.uniqueId === uid : ((!comp || (f.brandName || '').includes(comp)) && (!rec || (f.name || '').includes(rec))))
+                && f.relationType !== 5
+              );
+              if (!stillActive) return JSON.stringify({{ok: true, via: 'removed_from_tab'}});
+              return '';
+            }})()''',
+            timeout=5.5,
+            interval=0.35,
+        )
+        if not verified or not isinstance(verified, dict) or not verified.get("ok"):
+            raise ValueError(f"已提交不感兴趣，但状态未核验完成：{needle}")
+
+        if record_junk and company:
+            save_junk_company(company, junk_reason or picked.get("reason") or "不感兴趣", path=junk_path)
+
+        time.sleep(random.uniform(1.2, 2.0))
+        return {
+            "status": "confirmed",
+            "reason": submit_res.get("actived") or picked.get("reason") or "",
+            "verified_via": verified.get("via") or "",
+            "evidence": f"已标记「{company or recruiter_short}」为不感兴趣（原因：{submit_res.get('actived') or picked.get('reason')}，核验：{verified.get('via')}）",
+        }
+    finally:
+        if tab_scope != "all":
+            try:
+                _select_chat_tab(win, tab, "全部")
+            except Exception:
+                pass
+
+
 def run_safari(task):
     kind = task.get("kind")
     try:
@@ -897,6 +1313,8 @@ def run_safari(task):
             return do_read_chat(task)
         if kind == "text":
             return do_text(task)
+        if kind == "mark_not_interested":
+            return do_mark_not_interested(task)
         if kind == "job_detail":
             return do_job_detail(task)
         if kind == "search":

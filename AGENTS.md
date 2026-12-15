@@ -57,8 +57,9 @@ Execute tasks strictly in priority order: `verify_unknown > reply > approved_act
 
 - **Sound like a real person typing on mobile**: Keep replies to 1–3 short sentences; ask at most 1–2 focused questions per turn; avoid robotic templates or over-explaining privacy policies.
 - **Never type raw phone numbers or WeChat IDs in chat text** (triggers platform warnings); use native exchange buttons only after explicit user approval.
-- **Never misuse platform "Block Company"**: It can collaterally block affiliated entities; rely on local deduplication (`store.py`) and skipping instead.
-- **Group by track & pace smartly**: Batch similar tracks together; optionally scan at night and send outreach during weekday active hours; reserve 10–15 daily quota for priority follow-ups.
+- **Recommendation hygiene (never misuse "Block Company")**: Never click platform "屏蔽公司" (collaterally blocks affiliated entities). For spam/junk already in chats or `新招呼`, mark `不感兴趣` (`jobpilot not-interested --record-junk`) without replying; for uncontacted junk, skip locally via `filters.py` (`data/junk_companies.json` + 2D `scale × stage` filter).
+- **Group by track & pace smartly**: Batch similar tracks together; optionally scan at night and send outreach during weekday active hours. Note that follow-ups in existing conversations do **not** consume the daily new-outreach quota.
+- **Outsourcing / staffing 5-point first-round check**: Whenever a reply confirms outsourcing/staffing, verify early: (1) base vs performance vs on-project salary split; (2) social security base & housing fund ratio; (3) probation length, discount, and whether allowances apply; (4) real client schedule (fixed weekends / night shifts); (5) bench policy between projects.
 - **Single next-day follow-up max**: For high-intent read-no-reply threads, send at most 1 brief follow-up from a new angle the next day (never spam).
 
 ## Hard Boundaries (Human-in-the-Loop)

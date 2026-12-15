@@ -62,18 +62,47 @@ def handle(
     """Execute a locked, idempotent browser action against BOSS Zhipin."""
     with browser_lock(wait_seconds=lock_wait, lock_file=lock_file):
         kind = field(data, "kind")
-        if kind in {"search", "login", "status", "unread", "read_chat", "job_detail", "inspect_dom"}:
+        if kind in {"search", "login", "status", "unread", "read_chat", "job_detail", "inspect_dom", "mark_not_interested"}:
             task: dict[str, Any] = {"kind": kind}
             if kind == "search":
                 task.update(keywords=_selection(data, "keywords"), cities=_selection(data, "cities"))
-                if data.get("limit"):
-                    task["limit"] = int(data["limit"])
+                for key in (
+                    "limit",
+                    "scale",
+                    "stage",
+                    "degree",
+                    "experience",
+                    "filter_company",
+                    "allow_micro",
+                    "allow_unfunded_small",
+                    "allow_angel_small",
+                    "allow_junk",
+                    "junk_path",
+                ):
+                    if data.get(key) is not None:
+                        task[key] = data[key]
             elif kind == "job_detail":
                 task["url"] = _validated_job_url(data)
                 if data.get("fetch_company_page"):
                     task["fetch_company_page"] = True
+                if data.get("junk_path"):
+                    task["junk_path"] = str(data["junk_path"])
             elif kind == "read_chat":
                 for key in ("url", "company", "role", "recruiter", "limit"):
+                    if data.get(key) is not None:
+                        task[key] = data[key]
+            elif kind == "mark_not_interested":
+                for key in (
+                    "company",
+                    "recruiter",
+                    "preview_hint",
+                    "tab_scope",
+                    "preferred_reasons",
+                    "record_junk_company",
+                    "junk_reason",
+                    "junk_path",
+                    "load_scrolls",
+                ):
                     if data.get(key) is not None:
                         task[key] = data[key]
             result = runner(task)
@@ -101,6 +130,10 @@ def handle(
                 "default_greeting": field(data, "default_greeting"),
                 "require_greeting": bool(data.get("require_greeting", False)),
                 "allow_micro": bool(data.get("allow_micro", False)),
+                "allow_unfunded_small": bool(data.get("allow_unfunded_small", False)),
+                "allow_angel_small": bool(data.get("allow_angel_small", False)),
+                "allow_junk": bool(data.get("allow_junk", False)),
+                "junk_path": str(data["junk_path"]) if data.get("junk_path") else None,
             }
         elif kind in {"text", "feedback"}:
             if data.get("confirmed") is not True:

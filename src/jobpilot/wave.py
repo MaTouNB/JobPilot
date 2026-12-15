@@ -12,7 +12,7 @@ from jobpilot import runlog, state_machine, store
 from jobpilot.common import now, shanghai_today
 from jobpilot.config import PacingConfig
 from jobpilot.drivers import run_browser
-from jobpilot.drivers.safari import is_micro_company
+from jobpilot.filters import NORMAL_SKIP_STAGES, evaluate_junk_filter
 from jobpilot.lock import browser_lock
 
 Runner = Callable[[dict[str, Any]], dict[str, Any]]
@@ -41,6 +41,12 @@ def run_scan_plan(
     ledger_paths: tuple[Path, ...] = (),
     jsonl_dirs: tuple[Path, ...] = (),
     city_pause_seconds: float = 2.5,
+    filter_company: bool = True,
+    allow_micro: bool = False,
+    allow_unfunded_small: bool = False,
+    allow_angel_small: bool = False,
+    allow_junk: bool = False,
+    junk_path: str | Path | None = None,
     sleep_fn: SleepFn = time.sleep,
 ) -> dict[str, Any]:
     """Execute a multi-city / multi-keyword scan plan with safety halt and SQLite import.
@@ -65,9 +71,26 @@ def run_scan_plan(
         if not city or not keywords:
             continue
 
+        search_task: dict[str, Any] = {
+            "kind": "search",
+            "cities": [city],
+            "keywords": keywords,
+            "limit": limit,
+            "filter_company": entry.get("filter_company", filter_company),
+            "allow_micro": entry.get("allow_micro", allow_micro),
+            "allow_unfunded_small": entry.get("allow_unfunded_small", allow_unfunded_small),
+            "allow_angel_small": entry.get("allow_angel_small", allow_angel_small),
+            "allow_junk": entry.get("allow_junk", allow_junk),
+        }
+        if junk_path:
+            search_task["junk_path"] = str(junk_path)
+        for opt_key in ("scale", "stage", "degree", "experience"):
+            if entry.get(opt_key):
+                search_task[opt_key] = entry[opt_key]
+
         try:
             with browser_lock(wait_seconds=lock_wait, lock_file=lock_file):
-                res = runner({"kind": "search", "cities": [city], "keywords": keywords, "limit": limit})
+                res = runner(search_task)
         except ValueError as err:
             msg = str(err)
             all_problems.append(f"{city}: {msg}")
@@ -122,6 +145,7 @@ def run_scan_plan(
                 f"[job#{row['id']}] dup={dup['duplicate']}({dup.get('match_kind') or 'none'}) "
                 f"btn={raw.get('chat_button_text', '')} | {raw.get('city', '')} | "
                 f"{raw.get('salary_display', '')} | {raw.get('company_scale', '')} | "
+                f"{raw.get('funding_stage', '')} | "
                 f"{raw.get('education_requirement', '')} | {raw.get('experience_requirement', '')} | "
                 f"{raw.get('company', '')} | {raw.get('role', '')} | {raw.get('recruiter', '')}\n"
                 f"        URL: {raw.get('url', '')}\n"
@@ -150,6 +174,10 @@ def run_wave_outreach(
     default_greeting: str = "",
     require_greeting: bool = False,
     skip_micro_company: bool = True,
+    allow_unfunded_small: bool = False,
+    allow_angel_small: bool = False,
+    allow_junk: bool = False,
+    junk_path: str | Path | None = None,
     excluded_cities: tuple[str, ...] = (),
     pacing: PacingConfig | None = None,
     output_root: str | Path = "output",
@@ -218,18 +246,30 @@ def run_wave_outreach(
             continue
 
         scale = str(record.get("company_scale") or "")
-        if skip_micro_company and scale and is_micro_company(scale):
+        funding_stage = str(record.get("funding_stage") or "")
+        pre_blocked, pre_stage, pre_reason = evaluate_junk_filter(
+            company=company,
+            role=role,
+            scale_text=scale,
+            stage_text=funding_stage,
+            junk_path=junk_path,
+            allow_micro=not skip_micro_company,
+            allow_unfunded_small=allow_unfunded_small,
+            allow_angel_small=allow_angel_small,
+            allow_junk=allow_junk,
+        )
+        if pre_blocked:
             if job_id is not None:
                 with db:
-                    state_machine.try_auto_transition(db, int(job_id), "skipped", reason=f"预检微型公司跳过：{scale}")
+                    state_machine.try_auto_transition(db, int(job_id), "skipped", reason=pre_reason)
             results.append(
                 {
                     "job_id": job_id,
                     "company": company,
                     "role": role,
                     "status": "skipped",
-                    "stage": "micro_company_skipped",
-                    "reason": f"搜索快照规模为「{scale}」，前置跳过",
+                    "stage": pre_stage,
+                    "reason": pre_reason,
                 }
             )
             continue
@@ -296,6 +336,10 @@ def run_wave_outreach(
                         "require_greeting": require_greeting,
                         "intro": intro,
                         "allow_micro": not skip_micro_company,
+                        "allow_unfunded_small": allow_unfunded_small,
+                        "allow_angel_small": allow_angel_small,
+                        "allow_junk": allow_junk,
+                        "junk_path": str(junk_path) if junk_path else None,
                     }
                 )
         except Exception as exc:  # noqa: BLE001
@@ -350,13 +394,13 @@ def run_wave_outreach(
         else:
             stage = str(res.get("stage") or "error")
             err_msg = str(res.get("error") or "")
-            if stage in {"micro_company_skipped", "already_chatting"}:
+            if stage in NORMAL_SKIP_STAGES:
                 with db:
                     db.execute(
                         "UPDATE task_queue SET status='failed', stage=?, evidence=?, updated_at=? WHERE id=?",
                         (stage, json.dumps(res, ensure_ascii=False), ts, tid),
                     )
-                    if stage == "micro_company_skipped":
+                    if stage != "already_chatting":
                         state_machine.try_auto_transition(db, job_id, "skipped", reason=err_msg)
                 consecutive_errors = 0
                 results.append(
