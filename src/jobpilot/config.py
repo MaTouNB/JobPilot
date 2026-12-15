@@ -30,6 +30,10 @@ class Settings:
     default_greeting: str = ""
     require_greeting: bool = False
     skip_micro_company: bool = True
+    allow_unfunded_small: bool = False
+    allow_angel_small: bool = False
+    allow_junk: bool = False
+    junk_companies_path: Path = Path("data/junk_companies.json")
     excluded_cities: tuple[str, ...] = ()
     readonly_ledgers: tuple[Path, ...] = ()
     readonly_jsonl_dirs: tuple[Path, ...] = ()
@@ -94,6 +98,14 @@ def load_settings(
     ).strip()
     require_greeting = bool(raw.get("require_greeting", False))
     skip_micro = bool(raw.get("skip_micro_company", True))
+    allow_unfunded_small = bool(raw.get("allow_unfunded_small", False))
+    allow_angel_small = bool(raw.get("allow_angel_small", False))
+    allow_junk = bool(raw.get("allow_junk", False))
+    junk_companies_path = _expand_path(
+        os.environ.get("JOBPILOT_JUNK_COMPANIES")
+        or raw.get("junk_companies_path")
+        or (db_path.parent / "junk_companies.json")
+    )
     excluded_cities = tuple(str(c).strip() for c in (raw.get("excluded_cities") or []) if str(c).strip())
 
     readonly_ledgers = tuple(_expand_path(p) for p in (raw.get("readonly_ledgers") or []) if str(p).strip())
@@ -123,6 +135,10 @@ def load_settings(
         default_greeting=default_greeting,
         require_greeting=require_greeting,
         skip_micro_company=skip_micro,
+        allow_unfunded_small=allow_unfunded_small,
+        allow_angel_small=allow_angel_small,
+        allow_junk=allow_junk,
+        junk_companies_path=junk_companies_path,
         excluded_cities=excluded_cities,
         readonly_ledgers=readonly_ledgers,
         readonly_jsonl_dirs=tuple(raw_jsonl_dirs),
