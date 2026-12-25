@@ -18,7 +18,7 @@ from jobpilot.lock import browser_lock
 Runner = Callable[[dict[str, Any]], dict[str, Any]]
 SleepFn = Callable[[float], None]
 
-STOP_SIGNALS = ("安全验证", "_security_check", "登录已失效", "重新登录", "完成以下验证", "沟通次数已达上限")
+STOP_SIGNALS = ("安全验证", "_security_check", "登录已失效", "重新登录", "完成以下验证", "沟通次数已达上限", "访问受限")
 
 
 def _has_stop_signal(message: str) -> bool:
@@ -150,6 +150,8 @@ def run_wave_outreach(
     default_greeting: str = "",
     require_greeting: bool = False,
     skip_micro_company: bool = True,
+    company_scale_min: int | None = None,
+    company_scale_max: int | None = None,
     excluded_cities: tuple[str, ...] = (),
     pacing: PacingConfig | None = None,
     output_root: str | Path = "output",
@@ -296,6 +298,8 @@ def run_wave_outreach(
                         "require_greeting": require_greeting,
                         "intro": intro,
                         "allow_micro": not skip_micro_company,
+                        "company_scale_min": company_scale_min,
+                        "company_scale_max": company_scale_max,
                     }
                 )
         except Exception as exc:  # noqa: BLE001
@@ -312,6 +316,14 @@ def run_wave_outreach(
                 state_machine.try_auto_transition(
                     db, job_id, "contacted", reason="波次两步首联核验通过", evidence=res.get("evidence", "")
                 )
+            # 首联已确认后取消收藏；取消失败不影响已发出的首联，只记录原因
+            unfavorite_note = ""
+            try:
+                with browser_lock(wait_seconds=lock_wait, lock_file=lock_file):
+                    unfav = runner({"kind": "unfavorite", "url": url})
+                unfavorite_note = str(unfav.get("evidence") or unfav.get("error") or "")
+            except Exception as exc:  # noqa: BLE001
+                unfavorite_note = str(exc)
             runlog.append_boss_event(
                 {
                     "action": "outreach",
@@ -324,6 +336,7 @@ def run_wave_outreach(
                     "job_url": url,
                     "intro": intro,
                     "evidence": res.get("evidence", ""),
+                    "unfavorite": unfavorite_note,
                 },
                 output_root=output_root,
             )
@@ -337,8 +350,12 @@ def run_wave_outreach(
                     "role": role,
                     "status": "confirmed",
                     "evidence": res.get("evidence", ""),
+                    "unfavorite": unfavorite_note,
                 }
             )
+            if _has_stop_signal(unfavorite_note):
+                stop_reason = f"stop_signal (unfavorite): {unfavorite_note}"
+                break
             if confirmed_count >= wave_limit or (stats["confirmed_outreach"] + 1) >= daily_cap:
                 stop_reason = f"reached_target (wave={confirmed_count}/{wave_limit}, today={stats['confirmed_outreach'] + 1}/{daily_cap})"
                 break
@@ -350,13 +367,13 @@ def run_wave_outreach(
         else:
             stage = str(res.get("stage") or "error")
             err_msg = str(res.get("error") or "")
-            if stage in {"micro_company_skipped", "already_chatting"}:
+            if stage in {"micro_company_skipped", "scale_out_of_range_skipped", "already_chatting"}:
                 with db:
                     db.execute(
                         "UPDATE task_queue SET status='failed', stage=?, evidence=?, updated_at=? WHERE id=?",
                         (stage, json.dumps(res, ensure_ascii=False), ts, tid),
                     )
-                    if stage == "micro_company_skipped":
+                    if stage in {"micro_company_skipped", "scale_out_of_range_skipped"}:
                         state_machine.try_auto_transition(db, job_id, "skipped", reason=err_msg)
                 consecutive_errors = 0
                 results.append(

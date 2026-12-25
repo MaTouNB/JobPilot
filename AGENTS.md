@@ -38,27 +38,33 @@ Execute tasks strictly in priority order: `verify_unknown > reply > approved_act
    jobpilot next-draft-task --fetch-chat
    ```
    Draft a concise, truthful reply grounded in `local/candidate_profile.md`, submit via `jobpilot submit-draft --task-id <ID> --text "..."` (attach `--approval-gate <gate>` if sensitive), then execute approved/planned tasks with `jobpilot drain`.
-3. **Scan new jobs**:
+3. **Sync favorites from BOSS**:
+   ```bash
+   jobpilot favorites
+   ```
+   Fill in an `intro` for every candidate in `local/wave_favorites.json`, preview first with `--dry-run`, then run the outreach formally after user confirmation.
+4. **Scan new jobs**:
    ```bash
    jobpilot scan --plan local/scan_plan.json --tag daily_w1
    # or ad-hoc:
    jobpilot scan --cities 杭州,深圳 --keywords AI应用开发,Agent --limit 15
    ```
-4. **Filter & draft tailored direct-to-point outreach**:
-   - Inspect new jobs with `jobpilot jobs --only-new --limit 40` (and `jobpilot job-detail --url ...` when company scale/details are missing).
-   - Write a wave JSON file (see `templates/outreach_wave.example.json`) where every `intro` is **1–2 crisp, natural, human-sounding sentences** hitting the JD core match in the first 15 characters (no hollow "您好，在吗", no robotic 3-part parallel questions, no parenthetical recaps, no excessive `!` or `——`).
+5. **Filter & draft tailored direct-to-point outreach**:
+   - Read JD and company scale from the `jobpilot favorites` output or `jobpilot jobs --only-new --limit 40` (and use `jobpilot job-detail --url ...` when company scale/details are missing); skip roles outside your target company-size range.
+   - Write a wave JSON file (`local/wave_favorites.json` for favorites or `local/wave_1.json` for scanned jobs; see `templates/outreach_wave.example.json`) where every `intro` is **1–2 crisp, natural, human-sounding sentences** hitting the JD core match in the first 15 characters (no hollow "您好，在吗", no robotic 3-part parallel questions, no parenthetical recaps, no excessive `!` or `——`).
    - Always preview first with `--dry-run`, then run paced outreach:
      ```bash
      jobpilot wave-outreach --file local/wave_1.json --dry-run
      jobpilot wave-outreach --file local/wave_1.json --wave-limit 30
      ```
+   - After a confirmed outreach, `wave-outreach` automatically unfavorites the job (removes the bookmark only; it is not negative feedback). Queued outreach via `jobpilot drain` does not unfavorite.
 
 ## Communication & Anti-Pitfall Best Practices
 
 - **Sound like a real person typing on mobile**: Keep replies to 1–3 short sentences; ask at most 1–2 focused questions per turn; avoid robotic templates or over-explaining privacy policies.
 - **Never type raw phone numbers or WeChat IDs in chat text** (triggers platform warnings); use native exchange buttons only after explicit user approval.
 - **Never misuse platform "Block Company"**: It can collaterally block affiliated entities; rely on local deduplication (`store.py`) and skipping instead.
-- **Group by track & pace smartly**: Batch similar tracks together; optionally scan at night and send outreach during weekday active hours; reserve 10–15 daily quota for priority follow-ups.
+- **Group by track & pace smartly**: Batch similar tracks together; optionally scan at night (favorites synced via `jobpilot favorites` are another job source and can be done anytime) and send outreach during weekday active hours; reserve 10–15 daily quota for priority follow-ups.
 - **Single next-day follow-up max**: For high-intent read-no-reply threads, send at most 1 brief follow-up from a new angle the next day (never spam).
 
 ## Hard Boundaries (Human-in-the-Loop)

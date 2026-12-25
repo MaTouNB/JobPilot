@@ -5,6 +5,8 @@
   "default_greeting": "",
   "require_greeting": false,
   "skip_micro_company": true,
+  "company_scale_min": 20,
+  "company_scale_max": null,
   "excluded_cities": [],
   "pacing": {
     "outreach_min_seconds": 8.0,

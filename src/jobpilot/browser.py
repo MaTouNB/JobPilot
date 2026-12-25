@@ -62,7 +62,7 @@ def handle(
     """Execute a locked, idempotent browser action against BOSS Zhipin."""
     with browser_lock(wait_seconds=lock_wait, lock_file=lock_file):
         kind = field(data, "kind")
-        if kind in {"search", "login", "status", "unread", "read_chat", "job_detail", "inspect_dom"}:
+        if kind in {"search", "login", "status", "unread", "read_chat", "job_detail", "inspect_dom", "favorites"}:
             task: dict[str, Any] = {"kind": kind}
             if kind == "search":
                 task.update(keywords=_selection(data, "keywords"), cities=_selection(data, "cities"))

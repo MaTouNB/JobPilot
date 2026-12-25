@@ -21,7 +21,7 @@ jobpilot init
 
 ---
 
-## 二、日常协作的 4 个高频指令
+## 二、日常协作的 5 个高频指令
 
 在 Safari（或专用 Chrome）手动登录 BOSS 后，打开你的 AI Agent，直接下达自然语言指令即可：
 
@@ -50,19 +50,30 @@ jobpilot jobs --only-new --limit 40
 jobpilot wave-outreach --file local/wave_1.json --dry-run
 ```
 
-### 场景 3：确认无误后，后台低频静默发首联
+### 场景 3：同步 BOSS 收藏 + 定制首联
+先在 BOSS 直聘网页上手动点「感兴趣」收藏心仪岗位，然后对 AI 说：
+> “读取我在 BOSS 收藏的岗位，筛掉不合适的，只保留匹配度高的，按我的真实经历帮每个岗位写一条 1–3 句的定制自我介绍，先 `--dry-run` 给我看一遍。”
+
+AI 在底层会执行：
+```bash
+jobpilot favorites
+# AI 读取每个岗位的 JD、公司规模与薪资 -> 填写 local/wave_favorites.json 中每个 candidate 的 intro
+jobpilot wave-outreach --file local/wave_favorites.json --dry-run
+```
+
+### 场景 4：确认无误后，后台低频静默发首联
 确认 `--dry-run` 清单没问题后，对 AI 说：
-> “没问题，按默认节奏把 `local/wave_1.json` 发出去，发完给我一份五段式摘要。”
+> “没问题，按默认节奏把 `local/wave_1.json`（或 `local/wave_favorites.json`）发出去，发完给我一份五段式摘要。”
 
 AI 执行：
 ```bash
 jobpilot wave-outreach --file local/wave_1.json --wave-limit 30
 ```
-期间每条自动等待 `8–14 秒`、每 10 条休息 `18–25 秒`，发完自动落盘到：
+期间每条自动等待 `8–14 秒`、每 10 条休息 `18–25 秒`；首联核验确认成功后会自动取消该岗位收藏（只移除收藏标记，与「不感兴趣」负反馈无关），发完自动落盘到：
 - 结构化流水：`output/boss/YYYY-MM-DD.jsonl`
 - 给人看的日报：`output/logs/YYYY-MM-DD.md`
 
-### 场景 4：审批高风险任务
+### 场景 5：审批高风险任务
 当 AI 把“报薪资”或“约面试”任务放进 `awaiting_approval` 后，你随时可以审核放行或拒绝：
 ```bash
 jobpilot list-tasks --status awaiting_approval

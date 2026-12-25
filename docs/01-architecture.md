@@ -12,6 +12,7 @@ JobPilot 把整套流程拆成 **大脑（LLM）+ 骨架（Runtime）+ 手（静
 flowchart TD
     W["Watcher 值守器（每 45 秒读未读，零 LLM 消耗）"] -->|"未读快照变化"| Q["SQLite 任务队列与状态库"]
     S["Wave Scan 分城多词扫岗"] -->|"入库与多源去重"| Q
+    F["Favorites 收藏同步（用户在 BOSS 手动收藏）"] -->|"入库与多源去重"| Q
     Q --> R["Scheduler 优先级调度器"]
     R -->|"1. 需读 JD / 写草稿"| L["LLM Agent（只读写草稿，不直接碰浏览器）"]
     L -->|"回写定制话术"| Q
@@ -30,6 +31,8 @@ flowchart TD
 | **单写者全局锁（Single Writer）** | 防止多个 Agent 或定时任务同时切标签页、串会话 | `src/jobpilot/lock.py`（Unix `fcntl.flock` / Windows `msvcrt`） |
 | **动作 UUID 幂等（Idempotency）** | 防止网络超时或重试导致对同一个 HR 重复发消息 | `platform_actions` 表 + `task_queue.token UNIQUE` |
 | **多源去重索引** | 跨 SQLite、每日 JSONL、外部历史台账自动防重 | `src/jobpilot/store.py`（强匹配 `job_id`/`url` + 弱提示 `company+role+city`） |
+| **收藏同步入库** | 把用户在 BOSS 手动收藏的岗位同步入库、补全 JD 并生成首联候选文件 | `src/jobpilot/favorites.py`（`jobpilot favorites`） |
+| **首联后自动取消收藏** | `wave-outreach` 首联确认后点击「取消感兴趣」并回读按钮状态，移出收藏（仅移除收藏标记，与「不感兴趣」负反馈无关） | `src/jobpilot/drivers/safari.py` / `src/jobpilot/wave.py` |
 | **动作生命周期状态机** | 替代靠对话记忆续跑，异常可断点续传与自动回查 | `needs_draft` / `planned` / `awaiting_approval` / `approved` / `running` / `confirmed` / `failed` / `unknown` |
 | **两步首联核验** | 不只发干巴巴的默认招呼，也不遗漏定制自我介绍 | 先点「立即沟通」核验默认招呼，再补发定制介绍并回读气泡；仅发出一半记 `pending_intro` 自动补发 |
 | **类人节流与熔断** | 控制节奏、拒绝暴力刷屏 | `src/jobpilot/wave.py`（随机间隔 + 每 N 条长停顿 + 遇安全验证/限额/连错即停） |
@@ -42,7 +45,7 @@ flowchart TD
 2. **`reply`（优先级 2）**：优先处理已收到对方消息的热会话，避免错过高意向 HR。
 3. **`approved_action`（优先级 3）**：执行本人明确 `approve` 放行的高风险动作。
 4. **`outreach`（优先级 4）**：按波次执行两步首联。
-5. **`search`（优先级 5）**：扫描新岗位补充候选池。
+5. **`search`（优先级 5）**：执行 `jobpilot scan` 扫描新岗位补充候选池。
 
 ---
 
@@ -77,7 +80,7 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> discovered: "扫岗入库"
+    [*] --> discovered: "扫岗/收藏入库"
     discovered --> shortlisted: "筛选入选"
     discovered --> skipped: "城市/微型公司/规则跳过"
     shortlisted --> contacted: "两步首联核验通过"

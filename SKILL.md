@@ -1,6 +1,6 @@
 ---
 name: jobpilot
-description: Operate the JobPilot local job-search runtime and silent BOSS Zhipin browser driver for scanning JDs, polling unread recruiter replies, drafting fact-grounded tailored outreach, and executing paced two-step outreach with strict human-in-the-loop safety gates.
+description: Operate the JobPilot local job-search runtime and silent BOSS Zhipin browser driver for scanning JDs and syncing BOSS favorites, polling unread recruiter replies, drafting fact-grounded tailored outreach, and executing paced two-step outreach with strict human-in-the-loop safety gates.
 ---
 
 # JobPilot Agent Skill
@@ -22,6 +22,7 @@ Use this skill when the user wants AI assistance for job searching on BOSS Zhipi
 | Claim next draft task with chat context | `jobpilot next-draft-task --fetch-chat` |
 | Submit reply draft | `jobpilot submit-draft --task-id <id> --text "<reply>" [--approval-gate <gate>]` |
 | Scan jobs by plan or city/keywords | `jobpilot scan --cities <c1,c2> --keywords <k1,k2> --limit 15` |
+| Sync BOSS favorites (import + fetch JD + generate wave file) | `jobpilot favorites` |
 | List uncontacted jobs in SQLite | `jobpilot jobs --only-new --limit 30` |
 | Inspect full JD & company size | `jobpilot job-detail --url <boss_job_url>` |
 | Dry-run & execute paced outreach wave | `jobpilot wave-outreach --file <wave.json> [--dry-run]` |

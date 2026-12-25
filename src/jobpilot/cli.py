@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from jobpilot import browser, monitor, scheduler, state_machine, store, ui, watcher, wave
+from jobpilot import browser, favorites, monitor, scheduler, state_machine, store, ui, watcher, wave
 from jobpilot import db as jdb
 from jobpilot.config import load_settings
 from jobpilot.drivers import run_browser
@@ -97,6 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_jobs.add_argument("--limit", type=int, default=30)
     p_jobs.add_argument("--city", default="")
     p_jobs.add_argument("--only-new", action="store_true", help="仅显示尚未命中去重的新岗位")
+
+    p_fav = sub.add_parser("favorites", help="读取 BOSS「感兴趣」收藏列表，入库并生成待填写话术的首联文件")
+    p_fav.add_argument("--wave-file", type=Path, default=Path("local/wave_favorites.json"), help="生成的首联候选文件路径")
 
     p_jd = sub.add_parser("job-detail", help="读取单个 BOSS 岗位完整 JD 与公司规模")
     p_jd.add_argument("--url", required=True)
@@ -287,6 +290,8 @@ def main(argv: list[str] | None = None) -> None:
                     default_greeting=settings.default_greeting,
                     require_greeting=settings.require_greeting,
                     skip_micro_company=(False if args.allow_micro else settings.skip_micro_company),
+                    company_scale_min=settings.company_scale_min,
+                    company_scale_max=settings.company_scale_max,
                     excluded_cities=settings.excluded_cities,
                     pacing=settings.pacing,
                     output_root=settings.output_dir,
@@ -312,6 +317,18 @@ def main(argv: list[str] | None = None) -> None:
                 item["dedup"] = dup
                 enriched.append(item)
             _print({"count": len(enriched), "jobs": enriched})
+        elif args.command == "favorites":
+            try:
+                _print(
+                    favorites.sync_favorites(
+                        db,
+                        wave_file=args.wave_file,
+                        runner=_runner,
+                        lock_file=settings.lock_path,
+                    )
+                )
+            except ValueError as err:
+                raise SystemExit(str(err)) from err
         elif args.command == "job-detail":
             _print(
                 browser.handle(

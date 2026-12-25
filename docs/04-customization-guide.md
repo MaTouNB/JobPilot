@@ -12,7 +12,7 @@ JobPilot 把**引擎逻辑**（`src/jobpilot/`）与**个人求职策略**（`co
 | --- | --- | --- |
 | **1. 个人能力事实库** | `local/candidate_profile.md` | 你的真实学历、技术栈、项目经历、附件简历分工、严禁 AI 编造的边界 |
 | **2. 选岗与沟通协议** | `local/agent_protocol.md` | 探索赛道、硬过滤红线、首联话术结构、哪些操作免审批/必审批 |
-| **3. 节奏、风控与去重** | `config.json` / `.env` | 驱动切换、日上限、波次上限、随机抖动秒数、排除城市、微型公司开关、历史台账去重 |
+| **3. 节奏、风控与去重** | `config.json` / `.env` | 驱动切换、日上限、波次上限、随机抖动秒数、排除城市、微型公司开关、公司规模区间、历史台账去重 |
 | **4. 城市与关键词计划** | `local/scan_plan.json` | 每次扫哪些城市、搜哪些关键词、每城抓多少条 |
 | **5. 定制首联波次文件** | `local/wave_*.json` | 每家公司逐条定制的 1–3 句自我介绍 |
 | **6. 扩展新招聘平台 / 驱动** | `src/jobpilot/drivers/` | 新增自定义浏览器驱动（如 Edge、拉勾、猎聘、脉脉等） |
@@ -115,11 +115,30 @@ jobpilot scan --plan local/scan_plan.json --tag daily_w1
 
 ---
 
-### 示例 4：定制你自己的审批闸门与权限边界 — `local/agent_protocol.md`
+### 示例 4：限定公司规模区间 — `config.json`
+
+比如你只想投 20–999 人的团队，跳过 1000 人以上的大厂：
+
+```json
+{
+  "company_scale_min": 20,
+  "company_scale_max": 999
+}
+```
+
+**效果对比**：
+- 未配置（`null` 表示该侧不限）时：公司规模为 `20-99人`、`10000人以上` 的岗位都会进入首联。
+- 配置后：首联时公司规模不在 `20–999` 区间内的岗位直接跳过（如 `10000人以上`）；页面未标明规模的岗位默认保留。
+
+> 提示：`company_scale_min` / `company_scale_max` 单位为人数，`null` 表示该侧不限；`jobpilot favorites` 生成候选文件后，首联时会自动跳过区间外岗位。
+
+---
+
+### 示例 5：定制你自己的审批闸门与权限边界 — `local/agent_protocol.md`
 
 系统内置 7 种审批闸门标签（`attachment`、`salary_quote`、`contact_share`、`interview_schedule`、`relocation`、`resume_edit`、`feedback`）。你可以在 `local/agent_protocol.md` 里灵活放宽或收紧：
 
-- **保守模式（默认推荐）**：所有回复草稿都走人工审批，只让 AI 自动扫岗和起草：
+- **保守模式（默认推荐）**：所有回复草稿都走人工审批，只让 AI 自动扫岗、读取收藏和起草：
   - 在协议里写明：“所有 `reply` 任务的 `submit-draft` 均附加 `--approval-gate contact_share` 暂停等待我 `jobpilot approve`。”
 - **半自动模式**：常规技术栈/工作内容问答直接回复，仅报薪资、约面试、换微信时挂闸门：
   - 示例命令：`jobpilot submit-draft --task-id 12 --text "目前看 XX-XXK，具体可结合岗位职责沟通" --approval-gate salary_quote`
@@ -127,7 +146,7 @@ jobpilot scan --plan local/scan_plan.json --tag daily_w1
 
 ---
 
-### 示例 5：定制岗位业务状态机推进 — `jobpilot stage`
+### 示例 6：定制岗位业务状态机推进 — `jobpilot stage`
 
 除了首联和跳过会自动推进状态机外，面试流程里的每一步都可以用 CLI 留痕记录（自动写入 `job_stage_history` 审计表，实时反映在 `jobpilot watch` 漏斗中）：
 
@@ -147,7 +166,7 @@ jobpilot pipeline
 
 ---
 
-### 示例 6：用命令行或环境变量临时覆盖配置（不改文件）
+### 示例 7：用命令行或环境变量临时覆盖配置（不改文件）
 
 配置优先级严格为：**CLI 参数 > 环境变量 > `config.json` > 默认值**。
 

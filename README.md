@@ -25,9 +25,10 @@
 3. **单写者锁 + 幂等 + 双层显式状态机**：
    - 跨进程文件锁防并发串会话；UUID `token` 防重试重发；
    - **任务执行状态机**（`needs_draft -> planned / awaiting_approval -> running -> confirmed / unknown`）+ **岗位生命周期状态机**（`discovered -> shortlisted -> contacted -> chatting -> resume_requested -> resume_sent -> interview -> offer`），代码级强校验合法流转并记录完整审计历史；
-   - 两步首联如果只发出默认招呼，自动记 `pending_intro` 并在下一轮以最高优先级补发。
+   - 两步首联如果只发出默认招呼，自动记 `pending_intro` 并在下一轮以最高优先级补发；
+   - `jobpilot wave-outreach` 首联核验确认成功后，自动取消该岗位收藏（只移除收藏标记，与「不感兴趣」负反馈无关）。
 4. **类人节流 + 熔断停机 + 双模实时监控（终端 & 极简本地网页）**：
-   - 内置随机抖动（8–14s/条、每 10 条休息 18–25s）、微型公司过滤、排除城市护栏；遇安全验证/登录失效/日上限**立即停机交人处理**；
+   - 内置随机抖动（8–14s/条、每 10 条休息 18–25s）、微型公司过滤、公司规模区间过滤、排除城市护栏；遇安全验证/登录失效/日上限**立即停机交人处理**；
    - **终端党**：`jobpilot watch` 每 2 秒只读刷新进度条、实时投递公司明细与状态机漏斗；
    - **图形界面党**：`jobpilot ui --open` 一键启动零依赖单文件本地监控台（`127.0.0.1:8765`，SSE 实时推送），支持 3 个极简 Tab：**投递动态**（左列公司、右看话术与时间线、一键标面试）、**待我拍板**（直接改字批准审批草稿）、**整体进度**（转化漏斗），均不抢占浏览器全局锁。
 5. **开箱即用的 AI Agent 规范**：仓库内置 [AGENTS.md](AGENTS.md) 和 [SKILL.md](SKILL.md)，用任意主流 AI Coding Agent 打开项目即可按协议直接协作。
@@ -40,6 +41,7 @@
 flowchart TD
     W["Watcher 值守器（每 45 秒读未读，零 LLM 消耗）"] -->|"未读快照变化"| Q["SQLite 任务队列与状态库"]
     S["Wave Scan 分城多词扫岗"] -->|"入库与多源去重"| Q
+    F["Favorites 收藏同步（用户在 BOSS 手动收藏）"] -->|"入库与多源去重"| Q
     Q --> R["Scheduler 优先级调度器"]
     R -->|"读 JD / 写草稿"| L["LLM Agent（只写草稿，不碰浏览器）"]
     L -->|"submit-draft / wave.json"| Q
@@ -107,29 +109,32 @@ jobpilot poll --loop --interval 45            # 后台 45 秒轮询值守
 jobpilot scan --cities 杭州,深圳 --keywords AI应用开发,Agent --limit 15
 jobpilot scan --plan templates/scan_plan.example.json --tag w1
 
-# 3. 查看未联系新岗位 & 拉取完整 JD
+# 3. 读取 BOSS 收藏列表并入库（补全 JD + 生成首联候选文件）
+jobpilot favorites
+
+# 4. 查看未联系新岗位 & 拉取完整 JD
 jobpilot jobs --only-new --limit 30
 jobpilot job-detail --url "https://www.zhipin.com/job_detail/<id>.html"
 
-# 4. 预览并执行一波节流两步首联（推荐先 --dry-run）
+# 5. 预览并执行一波节流两步首联（推荐先 --dry-run）
 jobpilot wave-outreach --file local/wave_1.json --dry-run
 jobpilot wave-outreach --file local/wave_1.json --wave-limit 30
 
-# 5. LLM 草稿协作 + 人工审批闸门
+# 6. LLM 草稿协作 + 人工审批闸门
 jobpilot next-draft-task --fetch-chat
 jobpilot submit-draft --task-id 1 --text "回复正文" --approval-gate salary_quote
 jobpilot list-tasks --status awaiting_approval
 jobpilot approve --task-id 1
 jobpilot drain --max-tasks 10
 
-# 6. 双层状态机与实时监控（终端 / 本地 SSE 网页二选一）
+# 7. 双层状态机与实时监控（终端 / 本地 SSE 网页二选一）
 jobpilot ui --open                            # 启动极简本地实时监控台 (http://127.0.0.1:8765)
 jobpilot watch                                # 实时终端监控面板（每 2 秒刷新，只读不抢锁）
 jobpilot watch --once                         # 输出单帧快照
 jobpilot pipeline                             # 查看岗位生命周期漏斗与流转历史
 jobpilot stage --job-id 1 --to interview --reason "周四一面"
 
-# 7. 今日进度与多源去重查询
+# 8. 今日进度与多源去重查询
 jobpilot stats
 jobpilot check-dedup --company "示例科技" --role "AI工程师"
 ```
@@ -146,6 +151,7 @@ jobpilot check-dedup --company "示例科技" --role "AI工程师"
 | **求职赛道与过滤** | `local/agent_protocol.md` | 设定探索方向、排除外包/夜班、放宽或收紧审批规则 |
 | **节流与风控护栏** | `config.json` | 调整 `daily_cap`、`wave_limit`、随机间隔秒数、`excluded_cities`、`skip_micro_company` |
 | **扫描城市与关键词** | `local/scan_plan.json` | 支持内置 56 座城市中文名或任意 9 位 BOSS 城市码 |
+| **公司规模区间** | `config.json` -> `company_scale_min` / `company_scale_max` | 例如 20 和 999 表示只投 20-999 人的公司，`null` 表示不限 |
 | **历史台账防重** | `config.json` -> `readonly_ledgers` | 挂载你以往整理的投递 JSON，自动跳过已联系岗位 |
 | **驱动切换** | `JOBPILOT_DRIVER` / `--driver` | macOS 默认 `safari` 后台静默，Win/Linux 切 `chrome` CDP |
 
@@ -160,6 +166,7 @@ jobpilot check-dedup --company "示例科技" --role "AI工程师"
 - 你可以直接说：
   - *“帮我查一下未读 HR 消息，对照我的事实库起草回复，涉及薪资和约面试的打上审批闸门”*
   - *“按我的扫描计划扫一波杭州和深圳岗位，筛掉不合适的，给高匹配岗位写定制自我介绍并先 `--dry-run` 给我看”*
+  - *“读取我在 BOSS 收藏的岗位，给每个岗位写定制自我介绍并先 `--dry-run` 给我看”*
   - *“核对没问题，跑这一波首联，跑完按五段式给我汇报”*
 
 完整人机协作流见 [docs/03-agent-workflow.md](docs/03-agent-workflow.md)。
@@ -185,6 +192,7 @@ JobPilot/
 │   ├── watcher.py                 # 零 LLM 未读快照轮询器
 │   ├── scheduler.py               # 优先级队列执行器（含 pending_intro 自动补发）
 │   ├── wave.py                    # 分城多词扫描 & 节流熔断波次首联引擎
+│   ├── favorites.py               # 读取 BOSS 收藏列表并入库、生成首联候选文件
 │   ├── runlog.py                  # 每日 JSONL 流水 & 人类可读 Markdown 日志
 │   ├── cli.py                     # 统一 CLI 入口
 │   └── drivers/
