@@ -29,7 +29,7 @@ JobPilot 遵循 **「浏览器由人常驻，程序只复用已登录标签页�
    ```
    看到 `"state": "signed_in"` 即表示就绪！
 
-> **后台静默原理**：`src/jobpilot/drivers/safari.py` 仅使用 `tell application "Safari" to do JavaScript ... in tab t of window w` 与 `make new tab at end of tabs`，**全程不调用 `activate`**，所以你可以正常写代码、看文档，JobPilot 在后台安静扫岗和读未读。
+> **后台静默原理**：`src/jobpilot/drivers/safari.py` 仅使用 `tell application "Safari" to do JavaScript ... in tab t of window w` 与 `make new tab at end of tabs`，**全程不调用 `activate`**，所以你可以正常写代码、看文档，JobPilot 在后台安静扫岗、同步收藏（`jobpilot favorites`）和读未读。
 
 ---
 
@@ -63,12 +63,13 @@ jobpilot status
 
 ---
 
-## 三、登录态四态判定与安全规则
+## 三、登录态判定与安全规则
 
-两个驱动共享相同的四态判定逻辑：
+两个驱动共享以下判定逻辑：
 - `signed_in`：可见顶栏头像/简历入口，允许继续执行。
 - `signed_out`：跳回 `/web/user/` 登录页或出现登录按钮，立即停止并通知本人登录。
 - `verification`：路径命中 `/security-check/` 或出现安全验证文案，**立即熔断停机**并交由本人在浏览器内手动完成。
+- `restricted`（仅 Safari 驱动）：跳到 `/web/passport/zp/403.html`「访问受限」限流页，**立即熔断停机**并带回页面写明的恢复时间，恢复前请勿重试。
 - `unknown` / `disconnected`：浏览器未打开 BOSS 标签页或无法识别 DOM，记录停点等待人工检查。
 
 **严禁事项**：

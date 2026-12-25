@@ -10,7 +10,7 @@ from pathlib import Path
 
 from jobpilot import cli
 from jobpilot.config import load_settings
-from jobpilot.drivers.safari import is_micro_company
+from jobpilot.drivers.safari import is_company_scale_allowed, is_micro_company
 
 
 class CliAndConfigTest(unittest.TestCase):
@@ -72,6 +72,23 @@ class CliAndConfigTest(unittest.TestCase):
         self.assertTrue(is_micro_company("<20人"))
         self.assertFalse(is_micro_company("20-99人"))
         self.assertFalse(is_micro_company("100-499人"))
+
+    def test_company_scale_range(self):
+        self.assertFalse(is_company_scale_allowed("0-20人", min_scale=20, max_scale=999))
+        self.assertFalse(is_company_scale_allowed("20人以下", min_scale=20, max_scale=999))
+        self.assertTrue(is_company_scale_allowed("20-99人", min_scale=20, max_scale=999))
+        self.assertTrue(is_company_scale_allowed("100-499人", min_scale=20, max_scale=999))
+        self.assertTrue(is_company_scale_allowed("500-999人", min_scale=20, max_scale=999))
+        self.assertFalse(is_company_scale_allowed("1000-9999人", min_scale=20, max_scale=999))
+        self.assertFalse(is_company_scale_allowed("10000人以上", min_scale=20, max_scale=999))
+        # 未标明规模时默认保留
+        self.assertTrue(is_company_scale_allowed("", min_scale=20, max_scale=999))
+
+        cfg = self.root / "scale_config.json"
+        cfg.write_text(json.dumps({"company_scale_min": 20, "company_scale_max": 999}), encoding="utf-8")
+        s = load_settings(config_path=cfg)
+        self.assertEqual(s.company_scale_min, 20)
+        self.assertEqual(s.company_scale_max, 999)
 
 
 if __name__ == "__main__":

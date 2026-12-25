@@ -15,7 +15,7 @@
 | 聊天工作台 | `https://www.zhipin.com/web/geek/chat` | 未读筛选、会话流、工具栏 |
 | 职位详情页 | `https://www.zhipin.com/job_detail/<encryptJobId>.html` | 独立页，含公司规模与工商信息 |
 | 公司主页 | `https://www.zhipin.com/gongsi/<encryptBrandId>.html` | 公司简介与在招职位 |
-| 个人中心 | `https://www.zhipin.com/web/geek/recommend` | 沟通过 / 已投递 / 面试 / 感兴趣 |
+| 个人中心 | `https://www.zhipin.com/web/geek/recommend` | 沟通过 / 已投递 / 面试 / 感兴趣；收藏列表为其中「感兴趣」Tab（`span[ka="personal_top_interest"]`） |
 | 简历管理页 | `https://www.zhipin.com/web/geek/resume` | 在线简历与附件简历库（最多 3 份） |
 | 隐私保护 | `https://www.zhipin.com/web/geek/privacy-set?type=privacySet&from=1` | 屏蔽公司、拉黑管理 |
 | 通知与常用语 | `https://www.zhipin.com/web/geek/notify-set` | 常用语、默认打招呼语设置 |
@@ -70,9 +70,29 @@
   - **点击避坑**：不要直接点 `a.job-name`（会打开新标签页），应点击卡片内非链接区域（如 `.tag-list` / `.job-salary` / `.job-info`）以刷新右侧详情面板 `.job-detail-box`。
 - **右侧详情面板**：`.job-detail-box`（含 `.job-name`、`.desc` / `.job-sec-text`、`.tag-list li`、`.boss-info-attr`、`.op-btn-chat`）。
 
-### 3. `/job_detail/<encryptJobId>.html` 职位详情页
+### 3. `/web/geek/recommend` 个人中心「感兴趣」收藏列表
+
+`jobpilot favorites` 依赖以下页面结构读取「感兴趣」收藏列表（仅 Safari 驱动实现，Chrome 驱动暂不支持）：
+
+- **Tab 栏**：容器 `.job-tab.user-jobs-tab-nav`；各 Tab 为带 `ka` 属性的 `span`：`personal_top_added` 沟通过、`personal_top_submitted` 已投递、`personal_top_interview` 面试、`personal_top_interest` 感兴趣、`personal_top_online-apply` 网申记录；当前 Tab 带 `current` 类（点击 `span[ka="personal_top_interest"]` 切到「感兴趣」）。「感兴趣」下还有子 Tab「职位收藏」`personal_sub_position_focus` 与「公司收藏」`personal_sub_company_focus`，默认选中职位收藏。
+- **列表容器**：Tab 栏的下一个兄弟元素 `ul.user-jobs-ul`。
+- **岗位卡片**：列表容器中的 `li.item-boss`，字段如下（2026-12 实测）：
+  - 岗位链接：`.job-info .job-name a[href*="/job_detail/"]`，可能带 `securityId` 查询参数，需只取 `/job_detail/<id>.html` 路径；
+  - 岗位名：`.job-name-text`；地点：`.location em`（如 `上海·普陀区·真如`）；
+  - 薪资与要求：`.job-info .gray`（如 `200-250元/天 在校/应届 本科`）；
+  - 公司名：`.company-info .text b`；行业、融资、规模：`.company-info .text .gray span`；
+  - 招聘者：`.img-box h3.name`（首个 `span` 为姓名，`.gray` 为头衔）；
+  - 卡片内还有「立即沟通」「取消感兴趣」按钮，读取时**不要点击**。
+- **分页**：地址带 `page` 参数，当前实现只读取第一页。
+- **空列表**：显示 `.data-blank-empty-wrap`「暂时未有关注的职位」。
+
+### 4. `/job_detail/<encryptJobId>.html` 职位详情页
 - 标题：`.job-banner .name h1`；薪资：`.job-banner .salary`
 - 沟通按钮：`a.btn-startchat, .btn-startchat`（文案为 `立即沟通` 或 `继续沟通`）
+- 收藏按钮：`.job-op a.btn-interest`
+  - 已收藏：带 `active` 类，文案「取消感兴趣」，`ka="top_job_detail_like_cancel"`；
+  - 未收藏：无 `active` 类，文案「感兴趣」，`ka="top_job_detail_like"`；
+  - `wave-outreach` 首联核验确认后会点击取消并回读按钮状态，未确认前不重复点击（仅 Safari 驱动实现）；该动作只移除收藏标记，与「不感兴趣」负反馈无关。
 - 完整 JD：`.job-sec-text`
 - 公司侧栏：`.sider-company`（包含公司名、人员规模如 `0-20人` / `100-499人`、融资阶段、行业、公司主页链接 `/gongsi/<id>.html`）
 - 日沟通余量提醒弹窗：达到约 120 次时可能弹出含 `还剩N次沟通` 的提示框，非硬限额，可点击确认继续；真正上限提示为 `沟通次数已达上限|今日沟通.*上限|您已达到沟通上限`，触发后必须立即停机。

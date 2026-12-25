@@ -377,7 +377,7 @@ UI_HTML = """<!DOCTYPE html>
 
       const listEl = document.getElementById('companyList');
       if (!rows.length) {
-        listEl.innerHTML = `<div class="card empty">暂无符合条件的岗位记录（运行 jobpilot scan 或 wave-outreach 后会实时出现在这里）</div>`;
+        listEl.innerHTML = `<div class="card empty">暂无符合条件的岗位记录（运行 jobpilot favorites、scan 或 wave-outreach 后会实时出现在这里）</div>`;
       } else {
         if (!rows.some(r => r.job_id === ui.selectedJobId)) ui.selectedJobId = rows[0].job_id;
         listEl.innerHTML = rows.map(j => `

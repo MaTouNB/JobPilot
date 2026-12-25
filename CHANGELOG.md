@@ -4,6 +4,19 @@ All notable changes to **JobPilot** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`jobpilot favorites` command (Safari driver)**: Reads the current page of the BOSS Zhipin 「感兴趣」 favorites list (`/web/geek/recommend`), imports jobs that are not stored yet or are missing a JD (opening each detail page to read the full JD and company scale), marks them as `shortlisted` while keeping already-contacted/closed jobs in their existing stage, and generates the candidate wave file (`local/wave_favorites.json`, overridable with `--wave-file`) containing only shortlisted jobs that have not been contacted yet.
+- **Auto-unfavorite after confirmed outreach (`jobpilot wave-outreach`)**: After a first-contact message is verified as confirmed, `wave-outreach` opens the job detail page, clicks 「取消感兴趣」 to remove the job from favorites, and re-reads the button state (「取消感兴趣」 with `active` → 「感兴趣」) to confirm. Jobs that are not favorited are skipped; unfavorite failures never affect the already-sent outreach and are only recorded in the result and logs; security verification or access restriction during unfavorite stops the wave immediately. This only removes the bookmark and is unrelated to the 「不感兴趣」 negative feedback (no extra approval gate); outreach queued via `jobpilot drain` does not unfavorite.
+- **Company scale range filter**: New `company_scale_min` / `company_scale_max` options in `config.json` (headcount, `null` means unbounded on that side); jobs whose company scale falls outside the configured range are skipped during outreach.
+- **Access-restriction page detection**: The Safari driver recognizes the `/web/passport/zp/403.html` 「访问受限」 page as a dedicated `restricted` state, stops immediately, and surfaces the recovery time stated on the page.
+- **Favorites-driven outreach flow**: Agents read JD, company scale, and salary from the `jobpilot favorites` output, fill in `intro` for every candidate in `local/wave_favorites.json`, preview with `--dry-run`, and run `jobpilot wave-outreach` after user confirmation.
+
+### Changed
+- **Two job sources**: Jobs can come from both manual BOSS 「感兴趣」 favorites sync (`jobpilot favorites`) and automated city/keyword scans (`jobpilot scan`, `jobpilot enqueue-search`, `search` tasks); the five-level scheduler priority `verify_unknown > reply > approved_action > outreach > search` and `pacing.scan_city_pause_seconds` remain in place, and `jobpilot jobs --only-new` stays available for inspecting stored jobs.
+- **Docs and agent guides** updated for the favorites workflow, the auto-unfavorite behavior, and the company scale range filter.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

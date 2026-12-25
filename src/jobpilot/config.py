@@ -30,6 +30,8 @@ class Settings:
     default_greeting: str = ""
     require_greeting: bool = False
     skip_micro_company: bool = True
+    company_scale_min: int | None = None
+    company_scale_max: int | None = None
     excluded_cities: tuple[str, ...] = ()
     readonly_ledgers: tuple[Path, ...] = ()
     readonly_jsonl_dirs: tuple[Path, ...] = ()
@@ -94,6 +96,10 @@ def load_settings(
     ).strip()
     require_greeting = bool(raw.get("require_greeting", False))
     skip_micro = bool(raw.get("skip_micro_company", True))
+    raw_min_scale = raw.get("company_scale_min")
+    raw_max_scale = raw.get("company_scale_max")
+    company_scale_min = int(raw_min_scale) if raw_min_scale is not None else None
+    company_scale_max = int(raw_max_scale) if raw_max_scale is not None else None
     excluded_cities = tuple(str(c).strip() for c in (raw.get("excluded_cities") or []) if str(c).strip())
 
     readonly_ledgers = tuple(_expand_path(p) for p in (raw.get("readonly_ledgers") or []) if str(p).strip())
@@ -123,6 +129,8 @@ def load_settings(
         default_greeting=default_greeting,
         require_greeting=require_greeting,
         skip_micro_company=skip_micro,
+        company_scale_min=company_scale_min,
+        company_scale_max=company_scale_max,
         excluded_cities=excluded_cities,
         readonly_ledgers=readonly_ledgers,
         readonly_jsonl_dirs=tuple(raw_jsonl_dirs),

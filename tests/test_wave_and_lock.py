@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from jobpilot import db as jdb
-from jobpilot import wave
+from jobpilot import store, wave
 from jobpilot.config import PacingConfig
 from jobpilot.lock import browser_lock
 
@@ -90,6 +90,110 @@ class WaveAndLockTest(unittest.TestCase):
         self.assertEqual(res["import_report"]["added"], 1)
         self.assertTrue(Path(res["summary_file"]).is_file())
 
+    def test_wave_outreach_stops_on_restricted(self):
+        records = [
+            {
+                "platform": "BOSS",
+                "platform_job_id": f"limitjob000{i}",
+                "url": f"https://www.zhipin.com/job_detail/limitjob000{i}.html",
+                "company": f"限流示例公司{i}",
+                "role": "AI工程师",
+                "city": "杭州",
+                "recruiter": f"招聘者{i}",
+                "jd_snapshot": "Python / Agent",
+            }
+            for i in range(1, 3)
+        ]
+        with self.db:
+            jdb.import_records(self.db, records, save=True)
+
+        def mock_runner(task):
+            return {"status": "unknown", "stage": "error", "error": "BOSS 账户访问受限（平台判定账户存在异常行为），已立即停止"}
+
+        res = wave.run_wave_outreach(
+            self.db,
+            [{"job_id": 1, "intro": "限流后不应继续首联"}, {"job_id": 2, "intro": "不应被执行"}],
+            output_root=self.root / "out",
+            runner=mock_runner,
+            lock_file=self.lock_file,
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(res["processed"], 1)
+        self.assertTrue(res["stop_reason"].startswith("stop_signal"))
+        self.assertIn("访问受限", res["stop_reason"])
+
+    def test_wave_outreach_skips_company_scale_out_of_range(self):
+        records = [
+            {
+                "platform": "BOSS",
+                "platform_job_id": "scalejob0001",
+                "url": "https://www.zhipin.com/job_detail/scalejob0001.html",
+                "company": "规模过小示例公司",
+                "role": "AI工程师",
+                "city": "杭州",
+                "recruiter": "招聘者",
+                "jd_snapshot": "Python / Agent",
+            }
+        ]
+        with self.db:
+            jdb.import_records(self.db, records, save=True)
+
+        def mock_runner(task):
+            return {"status": "unknown", "stage": "scale_out_of_range_skipped", "error": "公司规模为「0-20人」，不在目标区间（20-999人）内，跳过"}
+
+        res = wave.run_wave_outreach(
+            self.db,
+            [{"job_id": 1, "intro": "规模不在区间内应被跳过"}],
+            company_scale_min=20,
+            company_scale_max=999,
+            output_root=self.root / "out",
+            runner=mock_runner,
+            lock_file=self.lock_file,
+            sleep_fn=lambda _: None,
+        )
+        self.assertEqual(res["results"][0]["stage"], "scale_out_of_range_skipped")
+        self.assertEqual(res["stop_reason"], "completed")
+        stage = self.db.execute("SELECT stage FROM job_states WHERE job_id=1").fetchone()["stage"]
+        self.assertEqual(stage, "skipped")
+        # 被规模规则跳过的岗位不进入去重索引，之后仍可重新首联
+        dedup = store.build_dedup_index(self.db, jsonl_dirs=[self.root / "out" / "boss"])
+        self.assertEqual(dedup["job_ids"], {})
+
+    def test_wave_outreach_stops_when_unfavorite_hits_restricted(self):
+        records = [
+            {
+                "platform": "BOSS",
+                "platform_job_id": f"unfavjob000{i}",
+                "url": f"https://www.zhipin.com/job_detail/unfavjob000{i}.html",
+                "company": f"取消收藏示例公司{i}",
+                "role": "AI工程师",
+                "city": "杭州",
+                "recruiter": f"招聘者{i}",
+                "jd_snapshot": "Python / Agent",
+            }
+            for i in range(1, 3)
+        ]
+        with self.db:
+            jdb.import_records(self.db, records, save=True)
+
+        def mock_runner(task):
+            if task["kind"] == "unfavorite":
+                return {"error": "BOSS 账户访问受限（平台判定账户存在异常行为），已立即停止"}
+            return {"status": "confirmed", "stage": "completed", "evidence": "直发首联核验通过"}
+
+        res = wave.run_wave_outreach(
+            self.db,
+            [{"job_id": 1, "intro": "首联成功但取消收藏被限流"}, {"job_id": 2, "intro": "不应被执行"}],
+            output_root=self.root / "out",
+            runner=mock_runner,
+            lock_file=self.lock_file,
+            sleep_fn=lambda _: None,
+        )
+        # 首联本身已确认，限流只影响后续岗位
+        self.assertEqual(res["confirmed"], 1)
+        self.assertTrue(res["stop_reason"].startswith("stop_signal (unfavorite)"))
+        self.assertIn("访问受限", res["results"][0]["unfavorite"])
+
     def test_wave_outreach_guards_and_pacing(self):
         records = [
             {
@@ -119,6 +223,8 @@ class WaveAndLockTest(unittest.TestCase):
         sleeps = []
 
         def mock_runner(task):
+            if task["kind"] == "unfavorite":
+                return {"evidence": "已取消收藏（按钮已变为「感兴趣」）"}
             if task["company"] == "示例公司5":
                 raise AssertionError("Should have pre-skipped micro company from snapshot scale")
             if task["company"] == "示例公司2":
@@ -147,6 +253,7 @@ class WaveAndLockTest(unittest.TestCase):
         self.assertEqual(res["results"][1]["stage"], "micro_company_skipped")
         self.assertEqual(res["results"][2]["stage"], "micro_company_skipped")
         self.assertEqual(res["results"][3]["status"], "confirmed")
+        self.assertIn("已取消收藏", res["results"][3]["unfavorite"])
         self.assertEqual(res["results"][4]["stage"], "platform_limit")
         self.assertTrue(Path(res["log_path"]).is_file())
 

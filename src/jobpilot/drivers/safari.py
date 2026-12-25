@@ -191,7 +191,10 @@ def observe_tab(win, tab):
       const challenge = /安全验证|完成以下验证|请完成验证/.test(document.title + ' ' + bodyHead)
         || /\\/security-check\\//.test(location.pathname)
         || (/_security_check=/.test(location.search) && !account);
-      return JSON.stringify({url: location.href, account, login, challenge});
+      // 平台限流页：/web/passport/zp/403.html（账户异常行为，暂时限制访问）
+      const restricted = /\\/web\\/passport\\/zp\\/403\\.html/.test(location.pathname)
+        || /访问受限|暂时被限制访问|暂时无法访问此页面/.test(bodyHead);
+      return JSON.stringify({url: location.href, account, login, challenge, restricted});
     })()'''
     sig = run_js(win, tab, js) or {}
     if not isinstance(sig, dict):
@@ -201,6 +204,8 @@ def observe_tab(win, tab):
         return "unknown"
     if sig.get("challenge"):
         return "verification"
+    if sig.get("restricted"):
+        return "restricted"
     if sig.get("login") and sig.get("account"):
         return "unknown"
     if sig.get("login"):
@@ -218,10 +223,26 @@ def _wait_js(win, tab, cond_js, timeout=12.0, interval=0.35):
     return None
 
 
+RESTRICTED_STOP = "BOSS 账户访问受限"
+
+
+def _restricted_error(win, tab):
+    # 限流页写明恢复时间，原样带回，提醒用户在此之前不要重试
+    until = run_js(
+        win,
+        tab,
+        "((document.body.innerText.match(/将于\\s*(\\d{4}-\\d{2}-\\d{2}\\s+\\d{2}:\\d{2})\\s*恢复/) || [])[1] || '')",
+    )
+    when = f"，将于 {until} 恢复正常" if until else ""
+    return ValueError(f"{RESTRICTED_STOP}（平台判定账户存在异常行为）{when}，已立即停止，恢复前请勿重试")
+
+
 def _check_signed_in(win, tab):
     state = observe_tab(win, tab)
     if state == "verification":
         raise ValueError("平台触发安全验证，请在 Safari 窗口手动处理")
+    if state == "restricted":
+        raise _restricted_error(win, tab)
     if state == "signed_out":
         raise ValueError("BOSS 登录已失效，请在 Safari 窗口重新登录")
     return state
@@ -253,11 +274,48 @@ def is_micro_company(scale_text: str) -> bool:
     return bool(re.search(r"0-20人|<20人|20人以下", s))
 
 
+def parse_company_scale_range(scale_text: str) -> tuple[int, int | None] | None:
+    """解析 BOSS 直聘公司规模文案为 (下限, 上限)，无法识别时返回 None。"""
+    s = (scale_text or "").replace(" ", "").strip()
+    if not s:
+        return None
+    m_range = re.search(r"(\d+)-(\d+)人", s)
+    if m_range:
+        return int(m_range.group(1)), int(m_range.group(2))
+    m_below = re.search(r"(?:<|低于)(\d+)人|(\d+)人以下", s)
+    if m_below:
+        val = int(m_below.group(1) or m_below.group(2))
+        return 0, val
+    m_above = re.search(r"(\d+)人以上", s)
+    if m_above:
+        return int(m_above.group(1)), None
+    return None
+
+
+def is_company_scale_allowed(
+    scale_text: str,
+    min_scale: int | None = None,
+    max_scale: int | None = None,
+) -> bool:
+    """校验公司规模是否落在 [min_scale, max_scale] 区间内；未标明规模时默认保留。"""
+    if min_scale is None and max_scale is None:
+        return True
+    parsed = parse_company_scale_range(scale_text)
+    if parsed is None:
+        return True
+    lo, hi = parsed
+    if min_scale is not None and lo < min_scale and (hi is None or hi <= min_scale):
+        return False
+    if max_scale is not None and lo > max_scale:
+        return False
+    return True
+
+
 def do_unread(max_scrolls=12):
     win, tab = _get_or_open_tab("chat")
     state = observe_tab(win, tab)
     if state != "signed_in":
-        return {"state": state, "items": [], "error": "触发安全验证" if state == "verification" else "未处于已登录状态"}
+        return {"state": state, "items": [], "error": RESTRICTED_STOP if state == "restricted" else "触发安全验证" if state == "verification" else "未处于已登录状态"}
     _wait_js(win, tab, 'document.querySelectorAll(".friend-content").length > 0', timeout=10.0)
     # Click the BOSS "未读" tab so virtual-list filters directly to all unread chats
     run_js(
@@ -438,7 +496,7 @@ def _send_text_in_open_chat(win, tab, message, company):
       const snippet = {json.dumps(snippet)};
       const company = {json.dumps(company or "")};
       const myMsgs = [...document.querySelectorAll('.chat-conversation .item-myself')].map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim());
-      const hitBubble = myMsgs.reverse().find(t => t.includes(snippet));
+      const hitBubble = myMsgs.reverse().find(t => t.includes(snippet) && /送达|已读/.test(t));
       if (hitBubble) return JSON.stringify({{ok: true, evidence: '原会话气泡核验：' + hitBubble.slice(0, 120)}});
       const list = [...document.querySelectorAll('.friend-content')].slice(0, 8).map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim());
       const hitList = list.find(t => (!company || t.includes(company)) && t.includes(snippet) && /送达|已读/.test(t));
@@ -681,6 +739,99 @@ def do_search(task):
     return {"records": records, "problems": problems}
 
 
+def do_favorites():
+    """读取个人中心「感兴趣」Tab（职位收藏）当前页的全部岗位卡片。"""
+    win, tab = _get_or_open_tab("job")
+    set_tab_url(win, tab, ORIGIN + "/web/geek/recommend")
+    time.sleep(3.0)
+    _check_signed_in(win, tab)
+    clicked = run_js(win, tab, '''(() => {
+      const t = document.querySelector('span[ka="personal_top_interest"]');
+      if (!t) return '';
+      t.click();
+      return 'ok';
+    })()''')
+    if clicked != "ok":
+        raise ValueError("个人中心未找到「感兴趣」Tab，页面结构可能已变化")
+    _wait_js(
+        win,
+        tab,
+        '''(() => {
+          const list = document.querySelector('.user-jobs-tab-nav')?.nextElementSibling;
+          return list && list.querySelector('li.item-boss, .data-blank-wrap') ? 'ok' : '';
+        })()''',
+        timeout=10.0,
+    )
+    items = run_js(
+        win,
+        tab,
+        '''(() => {
+          const txt = el => el ? (el.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+          const list = document.querySelector('.user-jobs-tab-nav')?.nextElementSibling;
+          const cards = list ? [...list.querySelectorAll('li.item-boss')] : [];
+          return JSON.stringify(cards.map(li => {
+            const a = li.querySelector('.job-info .job-name a[href*="/job_detail/"]');
+            const tags = [...li.querySelectorAll('.company-info .text .gray span')].map(txt);
+            const gray = txt(li.querySelector('.job-info .gray'));
+            return {
+              url: a.href.split('?')[0],
+              role: txt(li.querySelector('.job-name-text')),
+              city: (txt(li.querySelector('.location em')) || '').split('·')[0],
+              company: txt(li.querySelector('.company-info .text b')),
+              company_scale: tags.find(t => /人/.test(t)) || '',
+              recruiter: txt(li.querySelector('.img-box h3.name span')),
+              salary: gray.split(' ')[0],
+            };
+          }));
+        })()''',
+    ) or []
+    for item in items:
+        item["platform_job_id"] = _job_key(item.get("url") or "")
+    return {"items": items}
+
+
+def do_unfavorite(task):
+    """取消收藏（「取消感兴趣」），与「不感兴趣」负反馈无关，只移除收藏标记。"""
+    url = task["url"]
+    if not _job_key(url):
+        raise ValueError("无效的 BOSS 岗位网址")
+    win, tab = _get_or_open_tab("job")
+    set_tab_url(win, tab, url)
+    time.sleep(random.uniform(2.5, 3.5))
+    _check_signed_in(win, tab)
+    _wait_js(win, tab, 'Boolean(document.querySelector(".job-op a.btn-interest"))', timeout=10.0)
+    state = run_js(
+        win,
+        tab,
+        '''(() => {
+          const btn = document.querySelector('.job-op a.btn-interest');
+          if (!btn) return JSON.stringify({found: false});
+          return JSON.stringify({found: true, text: (btn.textContent || '').trim(), active: btn.classList.contains('active')});
+        })()''',
+    ) or {}
+    if not state.get("found"):
+        raise ValueError("岗位详情页未找到「感兴趣」按钮，无法核对收藏状态")
+    if not state.get("active"):
+        return {"evidence": "该岗位未处于收藏状态，无需取消"}
+    if state.get("text") != "取消感兴趣":
+        raise ValueError(f"收藏按钮文案异常，未点击：{state.get('text')}")
+    run_js(win, tab, "document.querySelector('.job-op a.btn-interest').click()")
+    # 只回读按钮状态确认，未确认前不重复点击
+    confirmed = _wait_js(
+        win,
+        tab,
+        '''(() => {
+          const btn = document.querySelector('.job-op a.btn-interest');
+          return btn && !btn.classList.contains('active') && (btn.textContent || '').trim() === '感兴趣' ? 'ok' : '';
+        })()''',
+        timeout=7.0,
+        interval=0.5,
+    )
+    if not confirmed:
+        raise ValueError("已点击取消感兴趣，但按钮未变为「感兴趣」，需人工核对收藏状态")
+    return {"evidence": "已取消收藏（按钮已变为「感兴趣」）"}
+
+
 def do_outreach(task):
     default_greeting = (task.get("default_greeting") or "").strip()
     require_greeting = bool(task.get("require_greeting") and default_greeting)
@@ -720,6 +871,15 @@ def do_outreach(task):
             "status": "unknown",
             "stage": "micro_company_skipped",
             "error": f"公司规模为「{info.get('scale')}」，按 20 人以下排除规则跳过",
+        }
+    scale_text = info.get("scale") or ""
+    min_scale = task.get("company_scale_min")
+    max_scale = task.get("company_scale_max")
+    if not is_company_scale_allowed(scale_text, min_scale=min_scale, max_scale=max_scale):
+        return {
+            "status": "unknown",
+            "stage": "scale_out_of_range_skipped",
+            "error": f"公司规模为「{scale_text}」，不在目标区间（{min_scale or 0}-{max_scale or '不限'}人）内，跳过",
         }
     if _job_key(info.get("url") or "") != key:
         raise ValueError(f"岗位 URL 核验不一致：{info.get('url')}")
@@ -901,6 +1061,10 @@ def run_safari(task):
             return do_job_detail(task)
         if kind == "search":
             return do_search(task)
+        if kind == "favorites":
+            return do_favorites()
+        if kind == "unfavorite":
+            return do_unfavorite(task)
         if kind == "outreach":
             return do_outreach(task)
         return {"error": f"Safari 适配器暂不支持动作类型：{kind}"}
